@@ -9,7 +9,7 @@ with Interfaces;
 with Trendy_Test.Assertions;
 with Trendy_Locations;
 
-with Config_FS.Flash_Log;
+with Config_FS.Volumes;
 
 with Test_Parameters;
 with Test_X25CRC;
@@ -68,7 +68,7 @@ package body Test_Journal is
          Offset : Interfaces.Unsigned_32;
          Length : Interfaces.Unsigned_16) is null;
 
-      package Flash_Log is new Config_FS.Flash_Log
+      package Volumes is new Config_FS.Volumes
         (CRC_Context        => Test_X25CRC.Checksum,
          Reset              => Reset_CRC,
          Update             => Test_X25CRC.Update,
@@ -128,17 +128,16 @@ package body Test_Journal is
    end Integer_Log;
 
    generic
-      with package Log is new Config_FS.Flash_Log (<>);
    package File_IO is
       procedure Create (Name : String);
       procedure Open (Name : String);
       procedure Close;
       procedure Delete (Name : String);
-      procedure Do_IO (Action : in out Log.IO_Action);
+      procedure Do_IO (Action : in out Config_FS.IO_Action);
    end File_IO;
 
    package body File_IO is
-      package Byte_IO is new Ada.Direct_IO (Log.Byte);
+      package Byte_IO is new Ada.Direct_IO (Config_FS.Byte);
 
       File : Byte_IO.File_Type;
 
@@ -162,19 +161,19 @@ package body Test_Journal is
          Ada.Directories.Delete_File (Name);
       end Delete;
 
-      procedure Do_IO (Action : in out Log.IO_Action) is
+      procedure Do_IO (Action : in out Config_FS.IO_Action) is
          use type Byte_IO.Count;
-         use type Log.Byte;
+         use type Config_FS.Byte;
       begin
          case Action.Kind is
-            when Log.Read =>
+            when Config_FS.Read =>
                Byte_IO.Set_Index (File, 1 + Byte_IO.Count (Action.Offset));
 
                for Index in Action.Data'Range loop
                   Byte_IO.Read (File, Action.Data (Index));
                end loop;
 
-            when Log.Write =>
+            when Config_FS.Write =>
                Byte_IO.Set_Index (File, 1 + Byte_IO.Count (Action.Offset));
 
                for Index in Action.Data'Range loop
@@ -182,7 +181,7 @@ package body Test_Journal is
                      Position : constant Byte_IO.Count :=
                        1 + Byte_IO.Count (Action.Offset) +
                          Byte_IO.Count (Index - Action.Data'First);
-                     Old : Log.Byte;
+                     Old : Config_FS.Byte;
                   begin
                      Byte_IO.Read (File, Old, Position);
                      if (Old and Action.Data (Index)) /= Action.Data (Index)
@@ -207,13 +206,13 @@ package body Test_Journal is
    ----------------
 
    procedure Increments (T : in out Trendy_Test.Operation'Class) is
-      use type Integer_Log.Flash_Log.IO_Action;
+      use type Config_FS.IO_Action;
       use type Integer_Log.Integer_Array;
 
-      package IO is new File_IO (Integer_Log.Flash_Log);
+      package IO is new File_IO;
 
-      function No_Action return Integer_Log.Flash_Log.IO_Action is
-        (Integer_Log.Flash_Log.No_Action);
+      function No_Action return Config_FS.IO_Action is
+        (Config_FS.No_Action);
 
       procedure Assert
         (Ok    : Boolean;
@@ -230,20 +229,20 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
          Full : Boolean;
 
       begin
          IO.Create (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
@@ -251,25 +250,25 @@ package body Test_Journal is
          --  Check that emtpy log doesn't change parameters' default values
 
          for J in 1 .. 3 loop
-            Integer_Log.Flash_Log.Change_Parameter_Value
+            Integer_Log.Volumes.Change_Parameter_Value
               (Log, Integer_Log.PARAM_2, 32 + J);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_2 to 33, 34, 35
 
          for J in 1 .. 100 loop
-            Integer_Log.Flash_Log.Increment_Parameter_Value
+            Integer_Log.Volumes.Increment_Parameter_Value
               (Log, Integer_Log.PARAM_1, Full);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_1 to 102
@@ -281,19 +280,19 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          IO.Open (Name);
 
          for J in 1 .. 32 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 32 actions are enough to get ready
 
@@ -309,13 +308,13 @@ package body Test_Journal is
    ----------------------------
 
    procedure Increments_And_Updates (T : in out Trendy_Test.Operation'Class) is
-      use type Integer_Log.Flash_Log.IO_Action;
+      use type Config_FS.IO_Action;
       use type Integer_Log.Integer_Array;
 
-      package IO is new File_IO (Integer_Log.Flash_Log);
+      package IO is new File_IO;
 
-      function No_Action return Integer_Log.Flash_Log.IO_Action is
-        (Integer_Log.Flash_Log.No_Action);
+      function No_Action return Config_FS.IO_Action is
+        (Config_FS.No_Action);
 
       procedure Assert
         (Ok    : Boolean;
@@ -332,8 +331,8 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
          Full : Boolean;
 
       begin
@@ -342,12 +341,12 @@ package body Test_Journal is
          IO.Create (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
@@ -355,38 +354,38 @@ package body Test_Journal is
          --  Check that emtpy log doesn't change parameters' default values
 
          for J in 1 .. 100 loop
-            Integer_Log.Flash_Log.Increment_Parameter_Value
+            Integer_Log.Volumes.Increment_Parameter_Value
               (Log, Integer_Log.PARAM_1, Full);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
 
             if Full then
-               Integer_Log.Flash_Log.Change_Parameter_Value
+               Integer_Log.Volumes.Change_Parameter_Value
                  (Log,
                   Integer_Log.PARAM_1,
                   Integer_Log.Get_Parameter_Value (DB, Integer_Log.PARAM_1));
 
-               Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+               Integer_Log.Volumes.Process_IO (Log, Next, DB);
                Assert (Next /= No_Action);
                IO.Do_IO (Next);
-               Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+               Integer_Log.Volumes.Process_IO (Log, Next, DB);
                Assert (Next = No_Action);
             end if;
          end loop;
          --  Update PARAM_1 to 100
 
          for J in 1 .. 3 loop
-            Integer_Log.Flash_Log.Change_Parameter_Value
+            Integer_Log.Volumes.Change_Parameter_Value
               (Log, Integer_Log.PARAM_2, 32 + J);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_2 to 33, 34, 35
@@ -398,8 +397,8 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          Integer_Log.Set_Parameter_Value (DB, Integer_Log.PARAM_1, 0);
@@ -407,12 +406,12 @@ package body Test_Journal is
          IO.Open (Name);
 
          for J in 1 .. 32 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 32 actions are enough to get ready
 
@@ -428,13 +427,13 @@ package body Test_Journal is
    ---------------------
 
    procedure Several_Updates (T : in out Trendy_Test.Operation'Class) is
-      use type Integer_Log.Flash_Log.IO_Action;
+      use type Config_FS.IO_Action;
       use type Integer_Log.Integer_Array;
 
-      package IO is new File_IO (Integer_Log.Flash_Log);
+      package IO is new File_IO;
 
-      function No_Action return Integer_Log.Flash_Log.IO_Action is
-        (Integer_Log.Flash_Log.No_Action);
+      function No_Action return Config_FS.IO_Action is
+        (Config_FS.No_Action);
 
       procedure Assert
         (Ok    : Boolean;
@@ -451,19 +450,19 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          IO.Create (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
@@ -471,37 +470,37 @@ package body Test_Journal is
          --  Check that emtpy log doesn't change parameters' default values
 
          for J in 1 .. 3 loop
-            Integer_Log.Flash_Log.Change_Parameter_Value
+            Integer_Log.Volumes.Change_Parameter_Value
               (Log, Integer_Log.PARAM_1, 22 + J);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_1 to 23, 24, 25
 
          for J in 1 .. 3 loop
-            Integer_Log.Flash_Log.Change_Parameter_Value
+            Integer_Log.Volumes.Change_Parameter_Value
               (Log, Integer_Log.PARAM_2, 32 + J);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_2 to 33, 34, 35
 
-         Integer_Log.Flash_Log.Change_Parameter_Value
+         Integer_Log.Volumes.Change_Parameter_Value
            (Log, Integer_Log.PARAM_1, 26);
          --  Update PARAM_1 to 26
 
-         Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+         Integer_Log.Volumes.Process_IO (Log, Next, DB);
          Assert (Next /= No_Action);
          IO.Do_IO (Next);
-         Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+         Integer_Log.Volumes.Process_IO (Log, Next, DB);
          Assert (Next = No_Action);
 
          Assert (DB = [35, 26, 3]);
@@ -511,19 +510,19 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          IO.Open (Name);
 
          for J in 1 .. 32 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 32 actions are enough to get ready
 
@@ -540,13 +539,13 @@ package body Test_Journal is
 
    procedure Single_Update (T : in out Trendy_Test.Operation'Class) is
 
-      use type Integer_Log.Flash_Log.IO_Action;
+      use type Config_FS.IO_Action;
       use type Integer_Log.Integer_Array;
 
-      package IO is new File_IO (Integer_Log.Flash_Log);
+      package IO is new File_IO;
 
-      function No_Action return Integer_Log.Flash_Log.IO_Action is
-        (Integer_Log.Flash_Log.No_Action);
+      function No_Action return Config_FS.IO_Action is
+        (Config_FS.No_Action);
 
       procedure Assert
         (Ok    : Boolean;
@@ -563,33 +562,33 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          IO.Create (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
          Assert (DB = [9, 2, 3]);
          --  Check that emtpy log doesn't change parameters' default values
 
-         Integer_Log.Flash_Log.Change_Parameter_Value
+         Integer_Log.Volumes.Change_Parameter_Value
            (Log, Integer_Log.PARAM_1, 22);
          --  Update PARAM_1 to `22`
 
-         Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+         Integer_Log.Volumes.Process_IO (Log, Next, DB);
          Assert (Next /= No_Action);
          IO.Do_IO (Next);
-         Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+         Integer_Log.Volumes.Process_IO (Log, Next, DB);
          Assert (Next = No_Action);
 
          Assert (DB = [9, 22, 3]);
@@ -599,19 +598,19 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          IO.Open (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
@@ -661,7 +660,7 @@ package body Test_Journal is
          Offset : Interfaces.Unsigned_32;
          Length : Interfaces.Unsigned_16) is null;
 
-      package Flash_Log is new Config_FS.Flash_Log
+      package Volumes is new Config_FS.Volumes
         (CRC_Context        => Test_X25CRC.Checksum,
          Reset              => Reset_CRC,
          Update             => Test_X25CRC.Update,
@@ -740,17 +739,17 @@ package body Test_Journal is
       T.Register;
 
       declare
-         use type Integer_Log.Flash_Log.IO_Action;
+         use type Config_FS.IO_Action;
          use type Integer_Log.Integer_Array;
 
-         package IO is new File_IO (Integer_Log.Flash_Log);
+         package IO is new File_IO;
 
-         function No_Action return Integer_Log.Flash_Log.IO_Action is
-           (Integer_Log.Flash_Log.No_Action);
+         function No_Action return Config_FS.IO_Action is
+           (Config_FS.No_Action);
 
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
          Full : Boolean;
 
       begin
@@ -759,12 +758,12 @@ package body Test_Journal is
          IO.Create (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
@@ -772,38 +771,38 @@ package body Test_Journal is
          --  Check that emtpy log doesn't change parameters' default values
 
          for J in 1 .. 100 loop
-            Integer_Log.Flash_Log.Increment_Parameter_Value
+            Integer_Log.Volumes.Increment_Parameter_Value
               (Log, Integer_Log.PARAM_1, Full);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
 
             if Full then
-               Integer_Log.Flash_Log.Change_Parameter_Value
+               Integer_Log.Volumes.Change_Parameter_Value
                  (Log,
                   Integer_Log.PARAM_1,
                   Integer_Log.Get_Parameter_Value (DB, Integer_Log.PARAM_1));
 
-               Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+               Integer_Log.Volumes.Process_IO (Log, Next, DB);
                Assert (Next /= No_Action);
                IO.Do_IO (Next);
-               Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+               Integer_Log.Volumes.Process_IO (Log, Next, DB);
                Assert (Next = No_Action);
             end if;
          end loop;
          --  Update PARAM_1 to 102
 
          for J in 1 .. 3 loop
-            Integer_Log.Flash_Log.Change_Parameter_Value
+            Integer_Log.Volumes.Change_Parameter_Value
               (Log, Integer_Log.PARAM_2, 32 + J);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_2 to 33, 34, 35
@@ -814,18 +813,18 @@ package body Test_Journal is
       end;
 
       declare
-         use type Integer_Log_V2.Flash_Log.IO_Action;
+         use type Config_FS.IO_Action;
          use type Integer_Log_V2.Integer_Array;
          use all type Integer_Log_V2.Parameter_Kind;
 
-         package IO is new File_IO (Integer_Log_V2.Flash_Log);
+         package IO is new File_IO;
 
-         function No_Action return Integer_Log_V2.Flash_Log.IO_Action is
-           (Integer_Log_V2.Flash_Log.No_Action);
+         function No_Action return Config_FS.IO_Action is
+           (Config_FS.No_Action);
 
          DB   : Integer_Log_V2.Integer_Array := Integer_Log_V2.Initial;
-         Log  : Integer_Log_V2.Flash_Log.Flash_Log_State;
-         Next : Integer_Log_V2.Flash_Log.IO_Action;
+         Log  : Integer_Log_V2.Volumes.Volume;
+         Next : Config_FS.IO_Action;
          Full : Boolean;
 
       begin
@@ -834,12 +833,12 @@ package body Test_Journal is
          IO.Open (Name);
 
          for J in 1 .. 32 loop
-            Integer_Log_V2.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log_V2.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log_V2.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log_V2.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 32 actions are enough to get ready
 
@@ -849,20 +848,20 @@ package body Test_Journal is
 
          for P in Integer_Log_V2.Parameter_Kind loop
             if P = PARAM_1 then
-               Integer_Log_V2.Flash_Log.Increment_Parameter_Value
+               Integer_Log_V2.Volumes.Increment_Parameter_Value
                  (Log, P, Full);
 
                Assert (not Full);
             else
-               Integer_Log_V2.Flash_Log.Change_Parameter_Value
+               Integer_Log_V2.Volumes.Change_Parameter_Value
                  (Log, P, Integer_Log_V2.Get_Parameter_Value (DB, P) + 1);
                --  Update PARAM_X to the next value
             end if;
 
-            Integer_Log_V2.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log_V2.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log_V2.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log_V2.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
 
@@ -870,18 +869,18 @@ package body Test_Journal is
       end;
 
       declare
-         use type Integer_Log_V2.Flash_Log.IO_Action;
+         use type Config_FS.IO_Action;
          use type Integer_Log_V2.Integer_Array;
          use all type Integer_Log_V2.Parameter_Kind;
 
-         package IO is new File_IO (Integer_Log_V2.Flash_Log);
+         package IO is new File_IO;
 
-         function No_Action return Integer_Log_V2.Flash_Log.IO_Action is
-           (Integer_Log_V2.Flash_Log.No_Action);
+         function No_Action return Config_FS.IO_Action is
+           (Config_FS.No_Action);
 
          DB   : Integer_Log_V2.Integer_Array := Integer_Log_V2.Initial;
-         Log  : Integer_Log_V2.Flash_Log.Flash_Log_State;
-         Next : Integer_Log_V2.Flash_Log.IO_Action;
+         Log  : Integer_Log_V2.Volumes.Volume;
+         Next : Config_FS.IO_Action;
 
       begin
          Integer_Log_V2.Set_Parameter_Value (DB, Integer_Log_V2.PARAM_1, 0);
@@ -889,12 +888,12 @@ package body Test_Journal is
          IO.Open (Name);
 
          for J in 1 .. 32 loop
-            Integer_Log_V2.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log_V2.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log_V2.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log_V2.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 32 actions are enough to get ready
 
@@ -922,13 +921,13 @@ package body Test_Journal is
       --  then log read ignores bitmask record after reading MAX_COUNT record
       --
 
-      use type Integer_Log.Flash_Log.IO_Action;
+      use type Config_FS.IO_Action;
       use type Integer_Log.Integer_Array;
 
-      package IO is new File_IO (Integer_Log.Flash_Log);
+      package IO is new File_IO;
 
-      function No_Action return Integer_Log.Flash_Log.IO_Action is
-        (Integer_Log.Flash_Log.No_Action);
+      function No_Action return Config_FS.IO_Action is
+        (Config_FS.No_Action);
 
       procedure Assert
         (Ok    : Boolean;
@@ -945,8 +944,8 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
          Full : Boolean;
 
       begin
@@ -956,12 +955,12 @@ package body Test_Journal is
          IO.Create (Name);
 
          for J in 1 .. 25 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 25 actions are enough to get ready
 
@@ -969,36 +968,36 @@ package body Test_Journal is
          --  Check that emtpy log doesn't change parameters' default values
 
          begin
-            Integer_Log.Flash_Log.Change_Parameter_Value
+            Integer_Log.Volumes.Change_Parameter_Value
               (Log, Integer_Log.PARAM_1, 1);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end;
          --  Update PARAM_1 to 1
 
          for J in 1 .. 56 loop
-            Integer_Log.Flash_Log.Increment_Parameter_Value
+            Integer_Log.Volumes.Increment_Parameter_Value
               (Log, Integer_Log.PARAM_1, Full);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end loop;
          --  Update PARAM_1 to 57
 
          begin
-            Integer_Log.Flash_Log.Increment_Parameter_Value
+            Integer_Log.Volumes.Increment_Parameter_Value
               (Log, Integer_Log.PARAM_1, Full);
 
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next /= No_Action);
             IO.Do_IO (Next);
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             Assert (Next = No_Action);
          end;
          --  Update PARAM_1 to 58
@@ -1010,8 +1009,8 @@ package body Test_Journal is
 
       declare
          DB   : Integer_Log.Integer_Array := Integer_Log.Initial;
-         Log  : Integer_Log.Flash_Log.Flash_Log_State;
-         Next : Integer_Log.Flash_Log.IO_Action := No_Action;
+         Log  : Integer_Log.Volumes.Volume;
+         Next : Config_FS.IO_Action := No_Action;
 
       begin
          Integer_Log.Set_Parameter_Value (DB, Integer_Log.PARAM_1, 0);
@@ -1019,12 +1018,12 @@ package body Test_Journal is
          IO.Open (Name);
 
          for J in 1 .. 32 loop
-            Integer_Log.Flash_Log.Process_IO (Log, Next, DB);
+            Integer_Log.Volumes.Process_IO (Log, Next, DB);
             exit when Next = No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Assert (Integer_Log.Flash_Log.Is_Ready (Log));
+         Assert (Integer_Log.Volumes.Is_Ready (Log));
          Assert (Next = No_Action);
          --  Check that 32 actions are enough to get ready
 
@@ -1037,26 +1036,26 @@ package body Test_Journal is
 
    procedure Journal_Bounds (T : in out Trendy_Test.Operation'Class) is
       use Integer_Log;
-      package Journal renames Integer_Log.Flash_Log;
-      use type Journal.IO_Action;
-      use type Journal.IO_Action_Kind;
-      use type Journal.Operation_Result;
+      package Journal renames Integer_Log.Volumes;
+      use type Config_FS.IO_Action;
+      use type Config_FS.IO_Action_Kind;
+      use type Config_FS.Operation_Result;
       use type Interfaces.Unsigned_32;
 
-      package IO is new File_IO (Journal);
+      package IO is new File_IO;
       DB : Integer_Array := Initial;
-      Next : Journal.IO_Action := Journal.No_Action;
+      Next : Config_FS.IO_Action := Config_FS.No_Action;
       Capacity : constant := (128 * 1024 - 4096) / 8 - 1;
 
-      procedure Drain (Log : in out Journal.Flash_Log_State) is
+      procedure Drain (Log : in out Journal.Volume) is
       begin
          for J in 1 .. 100 loop
             Journal.Process_IO (Log, Next, DB);
-            exit when Next = Journal.No_Action;
+            exit when Next = Config_FS.No_Action;
             IO.Do_IO (Next);
          end loop;
 
-         Trendy_Test.Assertions.Assert (T, Next = Journal.No_Action);
+         Trendy_Test.Assertions.Assert (T, Next = Config_FS.No_Action);
          Trendy_Test.Assertions.Assert (T, Journal.Is_Ready (Log));
       end Drain;
    begin
@@ -1064,7 +1063,7 @@ package body Test_Journal is
       IO.Create ("bounds.dmp");
 
       declare
-         Log : Journal.Flash_Log_State;
+         Log : Journal.Volume;
       begin
          Drain (Log);
 
@@ -1072,7 +1071,7 @@ package body Test_Journal is
             Journal.Change_Parameter_Value (Log, PARAM_2, J);
             Journal.Process_IO (Log, Next, DB);
             Trendy_Test.Assertions.Assert
-              (T, Next.Kind = Journal.Write and then Next.Size = 8);
+              (T, Next.Kind = Config_FS.Write and then Next.Size = 8);
             Trendy_Test.Assertions.Assert
               (T, Next.Offset = 128 * 1024 - 8 *
                  Interfaces.Unsigned_32 (J));
@@ -1083,28 +1082,28 @@ package body Test_Journal is
          Journal.Change_Parameter_Value (Log, PARAM_2, -1);
          Drain (Log);
          Trendy_Test.Assertions.Assert
-           (T, Journal.Last_Result (Log) = Journal.No_Space);
+           (T, Journal.Last_Result (Log) = Config_FS.No_Space);
          Trendy_Test.Assertions.Assert (T, DB (PARAM_2) = Capacity);
       end;
 
       --  Turn the newest record into a tombstone. The preceding value must
       --  be recovered and the tombstone must still consume its slot.
-      Next := (Journal.Write, 8, 4104, [others => 0]);
+      Next := (Config_FS.Write, 8, 4104, [others => 0]);
       IO.Do_IO (Next);
-      Next := Journal.No_Action;
+      Next := Config_FS.No_Action;
       IO.Close;
       IO.Open ("bounds.dmp");
       DB := Initial;
 
       declare
-         Log : Journal.Flash_Log_State;
+         Log : Journal.Volume;
       begin
          Drain (Log);
          Trendy_Test.Assertions.Assert (T, DB (PARAM_2) = Capacity - 1);
          Journal.Change_Parameter_Value (Log, PARAM_2, -1);
          Drain (Log);
          Trendy_Test.Assertions.Assert
-           (T, Journal.Last_Result (Log) = Journal.No_Space);
+           (T, Journal.Last_Result (Log) = Config_FS.No_Space);
          Trendy_Test.Assertions.Assert (T, DB (PARAM_2) = Capacity - 1);
       end;
 
@@ -1162,7 +1161,7 @@ package body Test_Journal is
          DB.Published := DB.Published + 1;
       end Set_File_Metadata;
 
-      package Journal is new Config_FS.Flash_Log
+      package Journal is new Config_FS.Volumes
         (CRC_Context        => Test_X25CRC.Checksum,
          Reset              => Reset_CRC,
          Update             => Test_X25CRC.Update,
@@ -1181,17 +1180,17 @@ package body Test_Journal is
          Last_Bitmask       => PARAM_1,
          First_File         => PARAM_TO_DELETE,
          Last_File          => PARAM_TO_DELETE);
-      use type Journal.IO_Action;
-      use type Journal.Operation_Result;
+      use type Config_FS.IO_Action;
+      use type Config_FS.Operation_Result;
       use type Interfaces.Unsigned_32;
       use type Interfaces.Unsigned_16;
-      package IO is new File_IO (Journal);
+      package IO is new File_IO;
       DB : File_Database;
-      State : Journal.Flash_Log_State;
-      Next : Journal.IO_Action := Journal.No_Action;
+      State : Journal.Volume;
+      Next : Config_FS.IO_Action := Config_FS.No_Action;
       Ctx : Test_X25CRC.Checksum;
       Checksum : Interfaces.Unsigned_16;
-      Record_Bytes : Journal.Byte_Array (1 .. 8) :=
+      Record_Bytes : Config_FS.Byte_Array (1 .. 8) :=
         [0, 253, 0, 2, 1, 2, 255, 255];
 
       procedure Assert (Ok : Boolean) is
@@ -1200,18 +1199,18 @@ package body Test_Journal is
       end Assert;
 
       procedure Expect
-        (Offset : Interfaces.Unsigned_32; Data : Journal.Byte_Array) is
+        (Offset : Interfaces.Unsigned_32; Data : Config_FS.Byte_Array) is
       begin
          Journal.Process_IO (State, Next, DB);
-         Assert (Next = Journal.IO_Action'
-           (Journal.Write, Data'Length, Offset, Data));
+         Assert (Next = Config_FS.IO_Action'
+           (Config_FS.Write, Data'Length, Offset, Data));
          IO.Do_IO (Next);
       end Expect;
 
       procedure Done is
       begin
          Journal.Process_IO (State, Next, DB);
-         Assert (Next = Journal.No_Action);
+         Assert (Next = Config_FS.No_Action);
          Assert (Journal.Is_Ready (State));
       end Done;
    begin
@@ -1219,7 +1218,7 @@ package body Test_Journal is
       IO.Create ("file_writes.dmp");
       for J in 1 .. 32 loop
          Journal.Process_IO (State, Next, DB);
-         exit when Next = Journal.No_Action;
+         exit when Next = Config_FS.No_Action;
          IO.Do_IO (Next);
       end loop;
       Assert (Journal.Is_Ready (State));
@@ -1230,7 +1229,7 @@ package body Test_Journal is
       for Item of Record_Bytes loop
          Test_X25CRC.Update (Ctx, Item);
       end loop;
-      Record_Bytes (1) := Journal.Byte (CRC_Value (Ctx) mod 256);
+      Record_Bytes (1) := Config_FS.Byte (CRC_Value (Ctx) mod 256);
       Journal.Open_File (State, PARAM_TO_DELETE);
       Assert (not Journal.Is_Ready (State));
       Expect (131064, Record_Bytes);
@@ -1252,15 +1251,15 @@ package body Test_Journal is
       Done;
       Reset_CRC (Ctx);
       for J in 1 .. 9 loop
-         Test_X25CRC.Update (Ctx, Journal.Byte (J));
+         Test_X25CRC.Update (Ctx, Config_FS.Byte (J));
       end loop;
       Test_X25CRC.Update (Ctx, 9);
       Test_X25CRC.Update (Ctx, 0);
       Checksum := CRC_Value (Ctx);
       Journal.Close_File (State);
       Expect (4112, [9, 255, 255, 255, 255, 255, 255, 255]);
-      Expect (4096, [9, 0, Journal.Byte (Checksum mod 256),
-        Journal.Byte (Interfaces.Shift_Right (Checksum, 8))]);
+      Expect (4096, [9, 0, Config_FS.Byte (Checksum mod 256),
+        Config_FS.Byte (Interfaces.Shift_Right (Checksum, 8))]);
       Expect (4100, [255, 255, 255, 63]);
       Assert (Journal.File_Is_Open (State));
       Assert (DB.Published = 0);
@@ -1277,7 +1276,7 @@ package body Test_Journal is
       for Item of Record_Bytes loop
          Test_X25CRC.Update (Ctx, Item);
       end loop;
-      Record_Bytes (1) := Journal.Byte (CRC_Value (Ctx) mod 256);
+      Record_Bytes (1) := Config_FS.Byte (CRC_Value (Ctx) mod 256);
       Journal.Open_File (State, PARAM_TO_DELETE);
       Expect (131048, Record_Bytes);
       Expect (4120, [255, 255, 255, 255, 255, 255, 255, 127]);
@@ -1289,8 +1288,8 @@ package body Test_Journal is
       Test_X25CRC.Update (Ctx, 0);
       Checksum := CRC_Value (Ctx);
       Journal.Close_File (State);
-      Expect (4120, [0, 0, Journal.Byte (Checksum mod 256),
-        Journal.Byte (Interfaces.Shift_Right (Checksum, 8))]);
+      Expect (4120, [0, 0, Config_FS.Byte (Checksum mod 256),
+        Config_FS.Byte (Interfaces.Shift_Right (Checksum, 8))]);
       Expect (4124, [255, 255, 255, 63]);
       Assert (DB.Published = 1);
       Assert (DB.File = File_Metadata'(True, 4104, 9));
@@ -1305,7 +1304,7 @@ package body Test_Journal is
       for Item of Record_Bytes loop
          Test_X25CRC.Update (Ctx, Item);
       end loop;
-      Record_Bytes (1) := Journal.Byte (CRC_Value (Ctx) mod 256);
+      Record_Bytes (1) := Config_FS.Byte (CRC_Value (Ctx) mod 256);
       Journal.Open_File (State, PARAM_TO_DELETE);
       Expect (131040, Record_Bytes);
       Expect (4128, [255, 255, 255, 255, 255, 255, 255, 127]);
@@ -1329,8 +1328,8 @@ package body Test_Journal is
       Checksum := CRC_Value (Ctx);
       Journal.Close_File (State);
       Expect (69664, [42, 42, 42, 42, 42, 42, 255, 255]);
-      Expect (4128, [254, 255, Journal.Byte (Checksum mod 256),
-        Journal.Byte (Interfaces.Shift_Right (Checksum, 8))]);
+      Expect (4128, [254, 255, Config_FS.Byte (Checksum mod 256),
+        Config_FS.Byte (Interfaces.Shift_Right (Checksum, 8))]);
       Expect (4132, [255, 255, 255, 63]);
       Assert (DB.Published = 2);
       Assert (DB.File = File_Metadata'(True, 4128, 0));
@@ -1344,7 +1343,7 @@ package body Test_Journal is
       Journal.Open_File (State, PARAM_TO_DELETE);
       for J in 1 .. 3 loop
          Journal.Process_IO (State, Next, DB);
-         exit when Next = Journal.No_Action;
+         exit when Next = Config_FS.No_Action;
          IO.Do_IO (Next);
       end loop;
       Assert (Journal.Is_Ready (State));
@@ -1353,11 +1352,11 @@ package body Test_Journal is
       for J in 1 .. 20_000 loop
          Journal.Change_Parameter_Value (State, PARAM_2, J);
          Journal.Process_IO (State, Next, DB);
-         exit when Journal.Last_Result (State) = Journal.No_Space;
+         exit when Journal.Last_Result (State) = Config_FS.No_Space;
          IO.Do_IO (Next);
          Done;
       end loop;
-      Assert (Journal.Last_Result (State) = Journal.No_Space);
+      Assert (Journal.Last_Result (State) = Config_FS.No_Space);
       Assert (Journal.File_Space_Left (State) < 16);
       --  Only the rest of the reserved block (5 bytes) is still available
       Assert (Journal.File_Space_Left (State) = 5);
@@ -1366,7 +1365,7 @@ package body Test_Journal is
       Journal.Close_File (State);
       for J in 1 .. 5 loop
          Journal.Process_IO (State, Next, DB);
-         exit when Next = Journal.No_Action;
+         exit when Next = Config_FS.No_Action;
          IO.Do_IO (Next);
       end loop;
       Assert (Journal.Is_Ready (State));
@@ -1374,15 +1373,15 @@ package body Test_Journal is
       Assert (Get_File_Metadata (DB, PARAM_TO_DELETE) =
         File_Metadata'(True, 69680, 3));
       Journal.Open_File (State, PARAM_TO_DELETE);
-      Assert (Journal.Last_Result (State) = Journal.No_Space);
+      Assert (Journal.Last_Result (State) = Config_FS.No_Space);
       Done;
       Assert (DB.Published = 4);
       Assert (DB.File = File_Metadata'(True, 69680, 3));
       IO.Close;
       IO.Open ("file_writes.dmp");
-      Next := Journal.No_Action;
+      Next := Config_FS.No_Action;
       declare
-         Mounted : Journal.Flash_Log_State;
+         Mounted : Journal.Volume;
          Fresh   : File_Database;
          Steps   : Natural := 0;
       begin
@@ -1390,8 +1389,8 @@ package body Test_Journal is
          --  until all parameters and files are found.
          loop
             Journal.Process_IO (Mounted, Next, Fresh);
-            exit when Next = Journal.No_Action;
-            Assert (Next.Kind in Journal.Read);
+            exit when Next = Config_FS.No_Action;
+            Assert (Next.Kind in Config_FS.Read);
             IO.Do_IO (Next);
             Steps := Steps + 1;
          end loop;

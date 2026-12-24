@@ -5,7 +5,7 @@
 
 with Ada.Unchecked_Conversion;
 
-package body Config_FS.Flash_Log
+package body Config_FS.Volumes
   with SPARK_Mode => On
 is
 
@@ -40,7 +40,7 @@ is
    function CRC (Data : Byte_Array) return Byte;
 
    procedure Find_Parameter
-     (Self   : Flash_Log_State;
+     (Self   : Volume;
       Index  : Byte;
       Result : out Parameter_Kind;
       Found  : out Boolean);
@@ -83,7 +83,7 @@ is
      (Length : Interfaces.Unsigned_16;
       Limit  : Interfaces.Unsigned_32) is null;
 
-   procedure Lemma_File_Space_Left (Self : Flash_Log_State)
+   procedure Lemma_File_Space_Left (Self : Volume)
      with Ghost,
        Global => null,
        Pre  => Is_Consistent (Self) and then Self.File.Opened,
@@ -97,7 +97,7 @@ is
               <= (Self.Next_Log - Self.File.Blob_Start - 8) / 8 * 8);
    --  Bounds that follow from a positive File_Space_Left
 
-   procedure Lemma_File_Space_Left (Self : Flash_Log_State) is null;
+   procedure Lemma_File_Space_Left (Self : Volume) is null;
 
    function Low (Value : Interfaces.Unsigned_16) return Byte is
      (Byte (Value mod 256));
@@ -143,7 +143,7 @@ is
    ----------------------------
 
    procedure Change_Parameter_Value
-     (Self   : in out Flash_Log_State;
+     (Self   : in out Volume;
       Kind   : Parameter_Kind;
       Value  : Parameter_Value) is
    begin
@@ -154,7 +154,7 @@ is
    -- Close_File --
    ----------------
 
-   procedure Close_File (Self : in out Flash_Log_State) is
+   procedure Close_File (Self : in out Volume) is
    begin
       Self.Result := Success;
       if Self.File.Buffered = 0 then
@@ -207,7 +207,7 @@ is
    --------------------
 
    procedure Find_Parameter
-     (Self   : Flash_Log_State;
+     (Self   : Volume;
       Index  : Byte;
       Result : out Parameter_Kind;
       Found  : out Boolean) is
@@ -230,7 +230,7 @@ is
    -------------------------------
 
    procedure Increment_Parameter_Value
-     (Self    : in out Flash_Log_State;
+     (Self    : in out Volume;
       Kind    : Parameter_Kind;
       Is_Full : out Boolean) is
    begin
@@ -243,7 +243,7 @@ is
    ---------------
 
    procedure Open_File
-     (Self : in out Flash_Log_State; Kind : File_Name_Index) is
+     (Self : in out Volume; Kind : File_Name_Index) is
    begin
       Self.Result := Success;
 
@@ -299,7 +299,7 @@ is
    ----------------
 
    procedure Process_IO
-     (Self   : in out Flash_Log_State;
+     (Self   : in out Volume;
       Action : in out IO_Action;
       DB     : in out Database)
    is
@@ -411,6 +411,7 @@ is
             Self.State := (Kind => Mounting);
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Mounting =>
             if Action.Data (1 .. 5) = Magic then
                --  Magic found, read parameter names
@@ -440,6 +441,7 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Read_Name =>
             if Action.Data = [1 .. Name_Size => 16#FF#] then
                --  No more names, check blobs now
@@ -480,6 +482,7 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Check_Blob =>
             if Is_Empty_Record (Action.Data) then
                --  No name found, look for end of log now
@@ -524,6 +527,7 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Find_End_Of_Log =>
             if Self.State.From = Self.State.To then
                declare
@@ -574,6 +578,7 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Read_Log =>
             if Action.Data = [1 .. Record_Size => 0] then
                --  A tombstone occupies space but has no value.
@@ -623,6 +628,7 @@ is
                else
                   Continue_Log_Read;
                end if;
+
             elsif Action.Data (Action.Data'Last) = 16#FF# then
                --  Ordinary record
                if CRC ((Action.Data with delta 6 => 0)) = Action.Data (6) then
@@ -689,6 +695,7 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Read_File_Blob =>
             declare
                Kind : constant Parameter_Kind := Self.State.File_Name;
@@ -708,6 +715,7 @@ is
             end;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Write_Name =>
             --  Start reading the log backward
             Self.State :=
@@ -721,6 +729,7 @@ is
             Write_Missing_Name;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Write_Value =>
             if Self.Next_Log <= Self.Next_Blob then
                Self.Result := No_Space;
@@ -753,6 +762,7 @@ is
             Self.State := (Kind => Ready);
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Increment_Value =>
             declare
                Kind : constant Parameter_Kind := Self.State.Name;
@@ -798,6 +808,7 @@ is
             end;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Record =>
             if First_File <= Last_File then
                declare
@@ -831,12 +842,14 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Header =>
             Action :=
               (Write, 8, Self.File.Blob_Start, [1 .. 7 => 255, 8 => 16#7F#]);
             Self.State := (Kind => File_Data);
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Data =>
             if Self.File.Buffered >= 8 then
                declare
@@ -859,20 +872,25 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Padding =>
             --  Pad the last partial 8-byte word with erased-flash value.
             Self.File.Buffer (Self.File.Buffered + 1 .. 8) :=
               [others => 255];
+
             Action :=
               (Write, 8, Self.Next_Blob - 8, Self.File.Buffer (1 .. 8));
+
             Self.File.Buffered := 0;
             Self.State := (Kind => File_Length_CRC);
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Length_CRC =>
             declare
                Length : constant Interfaces.Unsigned_16 :=
                  Interfaces.Unsigned_16 (Self.File.File_Size);
+
                Checksum : Interfaces.Unsigned_16;
             begin
                --  Append length to the streamed payload CRC: its final value
@@ -888,12 +906,14 @@ is
             end;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Marker =>
             Action :=
               (Write, 4, Self.File.Blob_Start + 4, [255, 255, 255, 16#3F#]);
             Self.State := (Kind => File_Complete);
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when File_Complete =>
             if First_File <= Last_File then
                Set_File_Metadata
@@ -907,6 +927,7 @@ is
             end if;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+
          when Ready | Error =>
             Action := No_Action;
             pragma Assert (Is_Consistent (Self));  --  Proof hint
@@ -949,7 +970,7 @@ is
    ----------------
 
    procedure Write_File
-     (Self : in out Flash_Log_State; Data : Byte_Array)
+     (Self : in out Volume; Data : Byte_Array)
    is
       Start    : constant Natural := Self.File.Buffered;
       New_Size : constant Natural :=
@@ -994,4 +1015,4 @@ is
       Self.State := (Kind => File_Data);
    end Write_File;
 
-end Config_FS.Flash_Log;
+end Config_FS.Volumes;

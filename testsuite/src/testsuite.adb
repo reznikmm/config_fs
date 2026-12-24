@@ -2,17 +2,17 @@
 --
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-with Test_Flash_Log;
+with Test_Volumes;
 with Test_Journal;
 with Trendy_Test.Reports;
 
 procedure Testsuite is
    Tests : constant Trendy_Test.Test_Group :=
-     [Test_Flash_Log.Test_Format_Empty_Flash'Access,
-      Test_Flash_Log.Test_Remount_Parameters'Access,
-      Test_Flash_Log.Test_Remount_Bitmask'Access,
-      Test_Flash_Log.Test_Remount_File'Access,
-      Test_Flash_Log.Test_No_Space'Access,
+     [Test_Volumes.Test_Format_Empty_Flash'Access,
+      Test_Volumes.Test_Remount_Parameters'Access,
+      Test_Volumes.Test_Remount_Bitmask'Access,
+      Test_Volumes.Test_Remount_File'Access,
+      Test_Volumes.Test_No_Space'Access,
       Test_Journal.Journal_Bounds'Access,
       Test_Journal.File_Writes'Access,
       Test_Journal.Single_Update'Access,

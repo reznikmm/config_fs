@@ -9,12 +9,16 @@ flash for devices with very limited resources. The library does no I/O by
 itself: it returns read/write actions that the caller executes, so it fits
 any flash driver and runs without heap, tasks or exceptions.
 
-The generic package `Config_FS.Flash_Log` is written in SPARK and proven
-free of run-time errors (SPARK Silver level).
+The generic package `Config_FS.Volumes` keeps one volume (a flash chunk with
+a journal of parameters and files) in its `Volume` type. The root package
+`Config_FS` holds the types shared by all instances: `IO_Action`, `Byte_Array`
+and `Operation_Result`, so a single flash driver serves every volume.
+Both are written in SPARK and proven free of run-time errors (SPARK Silver
+level).
 
 ## Store parameters in flash
 
-`Config_FS.Flash_Log` stores parameters and files in one 128 KiB chunk.
+`Config_FS.Volumes` stores parameters and files in one 128 KiB chunk.
 Streaming file writes, metadata lookup and remount of a healthy chunk are
 implemented. Recovery (open or recovered blobs, corrupt records, abandoned
 file records) and compaction are pending: such a chunk is refused with
@@ -114,7 +118,7 @@ previous version stays in the database. After remount Set_File_Metadata is
 called once for every file found in the journal.
 
 Read the metadata from your database and read flash directly; Offset points
-to payload. Flash_Log_State has no metadata array or public Get_File operation.
+to payload. Volume has no metadata array or public Get_File operation.
 No data-read API is provided.
 
 ## SPARK

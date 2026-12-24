@@ -10,8 +10,10 @@ generic
      with Preelaborable_Initialization;
 
    with procedure Reset (Ctx : out CRC_Context) is <>;
+
    with procedure Update
      (Ctx : in out CRC_Context; Item : Interfaces.Unsigned_8) is <>;
+
    with function Value
      (Ctx : CRC_Context) return Interfaces.Unsigned_16 is <>;
    --  CRC8 uses the low eight bits of Value.
@@ -70,60 +72,32 @@ generic
    Last_File  : Parameter_Kind := Parameter_Kind'Pred (First_File);
    --  File names use a disjoint range from bitmask parameters.
 
-package Config_FS.Flash_Log
+package Config_FS.Volumes
   with SPARK_Mode => On
 is
    pragma Pure;
 
-   type Flash_Log_State is limited private;
-   --  This type represents the flash log that keeps records of parameter
-   --  values. In the default state the log is ready to read data from a flash.
-   --  To recover written values and to make the state ready fo parameter
-   --  update IO actions should be performed. Call Process_IO to do this.
+   type Volume is limited private;
+   --  A volume is one flash chunk with a journal of parameter values and
+   --  files. In the default state the volume is ready to be mounted: call
+   --  Process_IO and execute its IO actions to recover written values and to
+   --  make the volume ready for updates.
 
-   function Is_Ready (Self : Flash_Log_State) return Boolean;
+   function Is_Ready (Self : Volume) return Boolean;
    --  Check that all maintenance work has been completed and the journal is
    --  ready to record changes.
 
-   type Operation_Result is (Success, No_Space);
-
-   function Last_Result (Self : Flash_Log_State) return Operation_Result;
+   function Last_Result (Self : Volume) return Operation_Result;
    --  Result of the latest requested operation. Rejected operations emit no
    --  writes and preserve previously accepted data.
 
-   type IO_Action_Kind is (Read, Write);
-
-   subtype Chunk_Offset is Natural range 0 .. 16;
-
-   subtype Byte is Interfaces.Unsigned_8;
-
-   type Byte_Array is array (Positive range <>) of Byte;
-
-   use type Interfaces.Unsigned_32;
-
-   type IO_Action
-     (Kind : IO_Action_Kind := Read;
-      Size : Chunk_Offset := 0) is
-   record
-      Offset : Interfaces.Unsigned_32 := 0;
-      Data   : Byte_Array (1 .. Size) := [others => 0];
-   end record
-     with Dynamic_Predicate =>
-       IO_Action.Size mod 4 = 0 and then IO_Action.Offset mod 4 = 0;
-   --
-   --  Input/Output action to implement the parameter log.
-   --  We want Offset, Data'Length and Data'Position to be word aligned to
-   --  allow mapping to 32-bit words in an implementation.
-
-   No_Action : constant IO_Action := (Read, 0, 0, others => <>);
-
-   function Expected_Data_Size (Self : Flash_Log_State) return Chunk_Offset;
+   function Expected_Data_Size (Self : Volume) return Chunk_Offset;
    --  Size of the action data that the next Process_IO call inspects, zero if
    --  it ignores the action. It is the size of the action returned by the
    --  previous Process_IO call.
 
    procedure Process_IO
-     (Self   : in out Flash_Log_State;
+     (Self   : in out Volume;
       Action : in out IO_Action;
       DB     : in out Database)
      with Pre =>
@@ -136,26 +110,27 @@ is
 
    subtype File_Name_Index is Parameter_Kind range First_File .. Last_File;
 
-   function File_Is_Open (Self : Flash_Log_State) return Boolean;
+   function File_Is_Open (Self : Volume) return Boolean;
 
    pragma Warnings
      (GNATprove, Off, "unused variable ""Kind""",
       Reason => "In an instance without files Open_File is never called");
 
    procedure Open_File
-     (Self : in out Flash_Log_State; Kind : File_Name_Index)
+     (Self : in out Volume;
+      Kind : File_Name_Index)
      with Pre  => Is_Ready (Self) and not File_Is_Open (Self),
           Post => Expected_Data_Size (Self) = 0;
 
    pragma Warnings (GNATprove, On, "unused variable ""Kind""");
 
-   function File_Space_Left (Self : Flash_Log_State) return Natural
+   function File_Space_Left (Self : Volume) return Natural
      with Pre => File_Is_Open (Self);
    --  Number of payload bytes that still fit into the open file: limited by
    --  the maximum file length (65,534 bytes) and by the free space in flash.
 
    procedure Write_File
-     (Self : in out Flash_Log_State; Data : Byte_Array)
+     (Self : in out Volume; Data : Byte_Array)
      with Pre =>
        Is_Ready (Self)
        and then File_Is_Open (Self)
@@ -167,16 +142,16 @@ is
    --  copied and can be released immediately. Drain Process_IO to No_Action
    --  after each operation.
 
-   procedure Close_File (Self : in out Flash_Log_State)
+   procedure Close_File (Self : in out Volume)
      with Pre  => Is_Ready (Self) and then File_Is_Open (Self),
           Post => Expected_Data_Size (Self) = 0;
    --
    --  Flush padding, length and CRC before publishing the closed marker.
 
    procedure Change_Parameter_Value
-     (Self   : in out Flash_Log_State;
-      Kind   : Parameter_Kind;
-      Value  : Parameter_Value)
+     (Self  : in out Volume;
+      Kind  : Parameter_Kind;
+      Value : Parameter_Value)
         with Pre  => Is_Ready (Self)
           and then Kind not in First_File .. Last_File,
              Post => Expected_Data_Size (Self) = 0;
@@ -185,7 +160,7 @@ is
    --  Process_IO is called.
 
    procedure Increment_Parameter_Value
-     (Self    : in out Flash_Log_State;
+     (Self    : in out Volume;
       Kind    : Parameter_Kind;
       Is_Full : out Boolean)
         with Pre  => Is_Ready (Self)
@@ -230,6 +205,7 @@ private
    Header_Size  : constant := Head_Size + 255 * Name_Size;
    Record_Size  : constant := 8;
    Max_Zeros    : constant := (Record_Size - 1) * 8;
+
    Record_Count : constant :=
      (Flash_Size - Head_Size - 255 * Name_Size) / Record_Size;
 
@@ -304,7 +280,7 @@ private
    end record;
    --  State of the file being written. Only exists after Open_File.
 
-   type Flash_Log_State is limited record
+   type Volume is limited record
       State      : Internal_State := (Kind => Reset);
       Result     : Operation_Result := Success;
       Next_Blob  : Interfaces.Unsigned_32 := Header_Size;
@@ -320,7 +296,7 @@ private
       Index      : Index_Array := [others => 16#FF#];
       --  Internal index for each parameter
    end record
-     with Type_Invariant => Is_Consistent (Flash_Log_State);
+     with Type_Invariant => Is_Consistent (Volume);
 
    function Align_8
      (Length : Interfaces.Unsigned_16) return Interfaces.Unsigned_32 is
@@ -331,7 +307,7 @@ private
        and then Align_8'Result <= Interfaces.Unsigned_32 (Length) + 7;
    --  Length rounded up to a multiple of eight
 
-   function Is_Consistent (Self : Flash_Log_State) return Boolean is
+   function Is_Consistent (Self : Volume) return Boolean is
      (Self.Next_Blob mod Record_Size = 0
       and then Self.Next_Blob <= Flash_Size - Record_Size
       and then Self.Next_Log mod Record_Size = 0
@@ -381,18 +357,18 @@ private
    --  Alignment and bounds kept between calls; they make every IO_Action
    --  well-formed and every array access valid.
 
-   function Is_Ready (Self : Flash_Log_State) return Boolean is
+   function Is_Ready (Self : Volume) return Boolean is
      (Self.State.Kind = Ready);
 
-   function Last_Result (Self : Flash_Log_State) return Operation_Result is
+   function Last_Result (Self : Volume) return Operation_Result is
      (Self.Result);
 
-   function File_Is_Open (Self : Flash_Log_State) return Boolean is
+   function File_Is_Open (Self : Volume) return Boolean is
      (Self.File.Opened);
 
    Max_File_Size : constant := 65_534;
 
-   function File_Space_Left (Self : Flash_Log_State) return Natural is
+   function File_Space_Left (Self : Volume) return Natural is
      (if Self.Next_Log > Self.File.Blob_Start + 8
         and then Interfaces.Unsigned_32'Min
           ((Self.Next_Log - Self.File.Blob_Start - 8) / 8 * 8, Max_File_Size)
@@ -405,7 +381,7 @@ private
    --  Largest payload length whose 8-byte aligned blob fits in flash minus
    --  the current file size.
 
-   function Expected_Data_Size (Self : Flash_Log_State) return Chunk_Offset is
+   function Expected_Data_Size (Self : Volume) return Chunk_Offset is
      (case Self.State.Kind is
          when Mounting | Read_Name => Name_Size,
          when Check_Blob | Find_End_Of_Log | Read_Log | Read_File_Blob =>
@@ -414,4 +390,4 @@ private
 
    Increment_Batch_Size : constant Positive := (Record_Size - 1) * Byte'Size;
 
-end Config_FS.Flash_Log;
+end Config_FS.Volumes;

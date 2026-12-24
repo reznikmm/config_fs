@@ -4,7 +4,7 @@
 
 pragma SPARK_Mode;
 
-package body Flash_Log_Instances is
+package body Volume_Instances is
 
    use type Interfaces.Unsigned_16;
 
@@ -91,4 +91,4 @@ package body Flash_Log_Instances is
       DB (Kind) := Value;
    end Set_Parameter_Value;
 
-end Flash_Log_Instances;
+end Volume_Instances;

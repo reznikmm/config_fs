@@ -6,9 +6,9 @@ pragma SPARK_Mode;
 
 with Interfaces;
 
-with Config_FS.Flash_Log;
+with Config_FS.Volumes;
 
-package Flash_Log_Instances is
+package Volume_Instances is
 
    type Parameter_Kind is
      (Version, Speed, Boot_Count, Error_Count, Log_File, Mission_File);
@@ -71,7 +71,7 @@ package Flash_Log_Instances is
    function To_Unsigned_32 (Value : Natural) return Interfaces.Unsigned_32 is
      (Interfaces.Unsigned_32 (Value));
 
-   package Unsigned_Flash_Log is new Config_FS.Flash_Log
+   package Unsigned_Volumes is new Config_FS.Volumes
      (CRC_Context        => CRC_Context,
       Parameter_Value    => Interfaces.Unsigned_32,
       "+"                => Interfaces."+",
@@ -113,7 +113,7 @@ package Flash_Log_Instances is
       elsif Right < 0 and then Left < Integer'First - Right then Integer'First
       else Left + Right);
 
-   package Integer_Flash_Log is new Config_FS.Flash_Log
+   package Integer_Volumes is new Config_FS.Volumes
      (CRC_Context        => CRC_Context,
       Parameter_Value    => Integer,
       "+"                => Saturating_Add,
@@ -123,4 +123,4 @@ package Flash_Log_Instances is
       First_Bitmask      => Speed,
       Last_Bitmask       => Speed);
 
-end Flash_Log_Instances;
+end Volume_Instances;

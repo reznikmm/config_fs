@@ -4,7 +4,7 @@
 
 with Trendy_Test;
 
-package Test_Flash_Log is
+package Test_Volumes is
 
    procedure Test_Format_Empty_Flash
      (Op : in out Trendy_Test.Operation'Class);
@@ -21,4 +21,4 @@ package Test_Flash_Log is
    procedure Test_No_Space
      (Op : in out Trendy_Test.Operation'Class);
 
-end Test_Flash_Log;
+end Test_Volumes;

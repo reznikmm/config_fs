@@ -4,9 +4,9 @@
 
 with Interfaces;
 
-with Config_FS.Flash_Log;
+with Config_FS.Volumes;
 
-package body Test_Flash_Log is
+package body Test_Volumes is
 
    use type Interfaces.Unsigned_8;
    use type Interfaces.Unsigned_16;
@@ -71,7 +71,7 @@ package body Test_Flash_Log is
    function To_Unsigned_32 (Value : Natural) return Interfaces.Unsigned_32 is
      (Interfaces.Unsigned_32 (Value));
 
-   package Flash_Log is new Config_FS.Flash_Log
+   package Volumes is new Config_FS.Volumes
      (CRC_Context        => CRC_Context,
       Parameter_Value    => Interfaces.Unsigned_32,
       "+"                => Interfaces."+",
@@ -83,7 +83,7 @@ package body Test_Flash_Log is
       First_File         => Log_File,
       Last_File          => Mission_File);
 
-   use type Flash_Log.Operation_Result;
+   use type Config_FS.Operation_Result;
 
    Flash_Size : constant := 128 * 1024;
 
@@ -98,14 +98,14 @@ package body Test_Flash_Log is
 
    procedure Drain
      (Op     : in out Trendy_Test.Operation'Class;
-      Log    : in out Flash_Log.Flash_Log_State;
+      Log    : in out Volumes.Volume;
       DB     : in out Database;
       Flash  : in out Flash_Memory);
    --  Execute actions until No_Action, emulating NOR flash programming
 
    procedure Mount
      (Op    : in out Trendy_Test.Operation'Class;
-      Log   : in out Flash_Log.Flash_Log_State;
+      Log   : in out Volumes.Volume;
       DB    : in out Database;
       Flash : in out Flash_Memory);
    --  Drain the mount actions and check that the journal is ready
@@ -116,14 +116,14 @@ package body Test_Flash_Log is
 
    procedure Drain
      (Op     : in out Trendy_Test.Operation'Class;
-      Log    : in out Flash_Log.Flash_Log_State;
+      Log    : in out Volumes.Volume;
       DB     : in out Database;
       Flash  : in out Flash_Memory)
    is
-      Action : Flash_Log.IO_Action;
+      Action : Config_FS.IO_Action;
    begin
       for Step in 1 .. 100_000 loop
-         Flash_Log.Process_IO (Log, Action, DB);
+         Volumes.Process_IO (Log, Action, DB);
 
          exit when Action.Size = 0;
 
@@ -136,9 +136,9 @@ package body Test_Flash_Log is
                  Action.Offset + Interfaces.Unsigned_32 (J - 1);
             begin
                case Action.Kind is
-                  when Flash_Log.Read =>
+                  when Config_FS.Read =>
                      Action.Data (J) := Flash (Address);
-                  when Flash_Log.Write =>
+                  when Config_FS.Write =>
                      Flash (Address) := Flash (Address) and Action.Data (J);
                end case;
             end;
@@ -152,12 +152,12 @@ package body Test_Flash_Log is
 
    procedure Mount
      (Op    : in out Trendy_Test.Operation'Class;
-      Log   : in out Flash_Log.Flash_Log_State;
+      Log   : in out Volumes.Volume;
       DB    : in out Database;
       Flash : in out Flash_Memory) is
    begin
       Drain (Op, Log, DB, Flash);
-      Op.Assert (Flash_Log.Is_Ready (Log));
+      Op.Assert (Volumes.Is_Ready (Log));
    end Mount;
 
    -----------------------
@@ -262,7 +262,7 @@ package body Test_Flash_Log is
      (Op : in out Trendy_Test.Operation'Class)
    is
       Flash : constant Flash_Access := New_Flash;
-      Log   : Flash_Log.Flash_Log_State;
+      Log   : Volumes.Volume;
       DB    : Database;
    begin
       Op.Register (Parallelize => False);
@@ -271,7 +271,7 @@ package body Test_Flash_Log is
       Op.Assert (Flash (0 .. 4) = [16#50#, 16#4C#, 16#4F#, 16#47#, 16#02#]);
       --  The first name slot holds the first parameter name
       Op.Assert (Flash (16) = Character'Pos ('V'));
-      Op.Assert (not Flash_Log.File_Is_Open (Log));
+      Op.Assert (not Volumes.File_Is_Open (Log));
    end Test_Format_Empty_Flash;
 
    -----------------------------
@@ -286,24 +286,24 @@ package body Test_Flash_Log is
       Op.Register (Parallelize => False);
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
 
          for Value in Interfaces.Unsigned_32 range 1 .. 10 loop
-            Flash_Log.Change_Parameter_Value (Log, Version, Value);
+            Volumes.Change_Parameter_Value (Log, Version, Value);
             Drain (Op, Log, DB, Flash.all);
-            Op.Assert (Flash_Log.Last_Result (Log) = Flash_Log.Success);
+            Op.Assert (Volumes.Last_Result (Log) = Config_FS.Success);
          end loop;
 
-         Flash_Log.Change_Parameter_Value (Log, Speed, 16#DEAD_BEEF#);
+         Volumes.Change_Parameter_Value (Log, Speed, 16#DEAD_BEEF#);
          Drain (Op, Log, DB, Flash.all);
          Op.Assert (DB.Values (Version) = 10);
       end;
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
@@ -311,12 +311,12 @@ package body Test_Flash_Log is
          Op.Assert (DB.Values (Speed) = 16#DEAD_BEEF#);
 
          --  The journal keeps working after remount
-         Flash_Log.Change_Parameter_Value (Log, Version, 11);
+         Volumes.Change_Parameter_Value (Log, Version, 11);
          Drain (Op, Log, DB, Flash.all);
       end;
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
@@ -337,7 +337,7 @@ package body Test_Flash_Log is
       Op.Register (Parallelize => False);
 
       declare
-         Log     : Flash_Log.Flash_Log_State;
+         Log     : Volumes.Volume;
          DB      : Database;
          Is_Full : Boolean;
          Fulls   : Natural := 0;
@@ -345,9 +345,9 @@ package body Test_Flash_Log is
          Mount (Op, Log, DB, Flash.all);
 
          for J in 1 .. 60 loop
-            Flash_Log.Increment_Parameter_Value (Log, Boot_Count, Is_Full);
+            Volumes.Increment_Parameter_Value (Log, Boot_Count, Is_Full);
             Drain (Op, Log, DB, Flash.all);
-            Op.Assert (Flash_Log.Last_Result (Log) = Flash_Log.Success);
+            Op.Assert (Volumes.Last_Result (Log) = Config_FS.Success);
 
             if Is_Full then
                Fulls := Fulls + 1;
@@ -359,7 +359,7 @@ package body Test_Flash_Log is
       end;
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
@@ -376,32 +376,32 @@ package body Test_Flash_Log is
    is
       Flash  : constant Flash_Access := New_Flash;
       Length : constant := 37;
-      Data   : constant Flash_Log.Byte_Array (1 .. Length) :=
+      Data   : constant Config_FS.Byte_Array (1 .. Length) :=
         [for J in 1 .. Length => Interfaces.Unsigned_8 (J)];
       Offset : Interfaces.Unsigned_32;
    begin
       Op.Register (Parallelize => False);
 
       declare
-         Log  : Flash_Log.Flash_Log_State;
+         Log  : Volumes.Volume;
          DB   : Database;
          From : Positive := Data'First;
       begin
          Mount (Op, Log, DB, Flash.all);
 
-         Flash_Log.Open_File (Log, Log_File);
-         Op.Assert (Flash_Log.Last_Result (Log) = Flash_Log.Success);
+         Volumes.Open_File (Log, Log_File);
+         Op.Assert (Volumes.Last_Result (Log) = Config_FS.Success);
          Drain (Op, Log, DB, Flash.all);
 
          while From <= Data'Last loop
             declare
                To : constant Positive := Positive'Min (From + 15, Data'Last);
             begin
-               Flash_Log.Write_File (Log, Data (From .. To));
+               Volumes.Write_File (Log, Data (From .. To));
                Drain (Op, Log, DB, Flash.all);
 
                --  A parameter update between file writes
-               Flash_Log.Change_Parameter_Value
+               Volumes.Change_Parameter_Value
                  (Log, Speed, Interfaces.Unsigned_32 (From));
                Drain (Op, Log, DB, Flash.all);
 
@@ -409,10 +409,10 @@ package body Test_Flash_Log is
             end;
          end loop;
 
-         Flash_Log.Close_File (Log);
+         Volumes.Close_File (Log);
          Drain (Op, Log, DB, Flash.all);
 
-         Op.Assert (not Flash_Log.File_Is_Open (Log));
+         Op.Assert (not Volumes.File_Is_Open (Log));
          Op.Assert (DB.Lengths (Log_File) = Length);
          Offset := DB.Offsets (Log_File);
          for J in Data'Range loop
@@ -422,7 +422,7 @@ package body Test_Flash_Log is
       end;
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
@@ -446,25 +446,25 @@ package body Test_Flash_Log is
       Op.Register (Parallelize => False);
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
 
          for Value in Interfaces.Unsigned_32 range 1 .. 20_000 loop
-            Flash_Log.Change_Parameter_Value (Log, Version, Value);
+            Volumes.Change_Parameter_Value (Log, Version, Value);
             Drain (Op, Log, DB, Flash.all);
 
-            exit when Flash_Log.Last_Result (Log) = Flash_Log.No_Space;
+            exit when Volumes.Last_Result (Log) = Config_FS.No_Space;
             Last := Value;
          end loop;
 
-         Op.Assert (Flash_Log.Last_Result (Log) = Flash_Log.No_Space);
+         Op.Assert (Volumes.Last_Result (Log) = Config_FS.No_Space);
          Op.Assert (Last > 15_000);
       end;
 
       declare
-         Log : Flash_Log.Flash_Log_State;
+         Log : Volumes.Volume;
          DB  : Database;
       begin
          Mount (Op, Log, DB, Flash.all);
@@ -472,4 +472,4 @@ package body Test_Flash_Log is
       end;
    end Test_No_Space;
 
-end Test_Flash_Log;
+end Test_Volumes;
