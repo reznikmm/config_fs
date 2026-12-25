@@ -83,8 +83,6 @@ package body Test_Volumes is
       First_File         => Log_File,
       Last_File          => Mission_File);
 
-   use type Config_FS.Operation_Result;
-
    Flash_Size : constant := 128 * 1024;
 
    type Flash_Memory is
@@ -292,9 +290,9 @@ package body Test_Volumes is
          Mount (Op, Log, DB, Flash.all);
 
          for Value in Interfaces.Unsigned_32 range 1 .. 10 loop
+            Op.Assert (Volumes.Can_Change_Parameter (Log));
             Volumes.Change_Parameter_Value (Log, Version, Value);
             Drain (Op, Log, DB, Flash.all);
-            Op.Assert (Volumes.Last_Result (Log) = Config_FS.Success);
          end loop;
 
          Volumes.Change_Parameter_Value (Log, Speed, 16#DEAD_BEEF#);
@@ -345,9 +343,9 @@ package body Test_Volumes is
          Mount (Op, Log, DB, Flash.all);
 
          for J in 1 .. 60 loop
+            Op.Assert (Volumes.Can_Increment_Parameter (Log, Boot_Count));
             Volumes.Increment_Parameter_Value (Log, Boot_Count, Is_Full);
             Drain (Op, Log, DB, Flash.all);
-            Op.Assert (Volumes.Last_Result (Log) = Config_FS.Success);
 
             if Is_Full then
                Fulls := Fulls + 1;
@@ -389,8 +387,8 @@ package body Test_Volumes is
       begin
          Mount (Op, Log, DB, Flash.all);
 
+         Op.Assert (Volumes.Can_Open_File (Log));
          Volumes.Open_File (Log, Log_File);
-         Op.Assert (Volumes.Last_Result (Log) = Config_FS.Success);
          Drain (Op, Log, DB, Flash.all);
 
          while From <= Data'Last loop
@@ -452,14 +450,15 @@ package body Test_Volumes is
          Mount (Op, Log, DB, Flash.all);
 
          for Value in Interfaces.Unsigned_32 range 1 .. 20_000 loop
+            exit when not Volumes.Can_Change_Parameter (Log);
             Volumes.Change_Parameter_Value (Log, Version, Value);
             Drain (Op, Log, DB, Flash.all);
-
-            exit when Volumes.Last_Result (Log) = Config_FS.No_Space;
             Last := Value;
          end loop;
 
-         Op.Assert (Volumes.Last_Result (Log) = Config_FS.No_Space);
+         Op.Assert (not Volumes.Can_Change_Parameter (Log));
+         Op.Assert (not Volumes.Can_Increment_Parameter (Log, Boot_Count));
+         Op.Assert (not Volumes.Can_Open_File (Log));
          Op.Assert (Last > 15_000);
       end;
 

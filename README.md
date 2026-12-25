@@ -11,8 +11,8 @@ any flash driver and runs without heap, tasks or exceptions.
 
 The generic package `Config_FS.Volumes` keeps one volume (a flash chunk with
 a journal of parameters and files) in its `Volume` type. The root package
-`Config_FS` holds the types shared by all instances: `IO_Action`, `Byte_Array`
-and `Operation_Result`, so a single flash driver serves every volume.
+`Config_FS` holds the types shared by all instances: `IO_Action` and
+`Byte_Array`, so a single flash driver serves every volume.
 Both are written in SPARK and proven free of run-time errors (SPARK Silver
 level).
 
@@ -88,9 +88,11 @@ a bitmask at index zero would look like a tombstone.
 The CRC algorithm is supplied through the generic formals CRC_Context, Reset,
 Update and Value. CRC8 is the low byte of the 16-bit Value result.
 
-Execute actions returned by Process_IO until No_Action. After an update,
-Last_Result reports Success or No_Space; exhaustion emits no write and leaves
-the database unchanged. The old on-flash format is not supported.
+Execute actions returned by Process_IO until No_Action. An update is accepted
+only when it fits: check Can_Change_Parameter, Can_Increment_Parameter or
+Can_Open_File first (they are preconditions of the corresponding operations).
+When they return False, the volume is full and the caller decides what to do.
+The old on-flash format is not supported.
 
 ## Writing files (prototype)
 
@@ -105,8 +107,8 @@ operations.
 
 Close_File flushes padding, writes length and CRC16, then writes the closed
 marker last. CRC covers payload followed by the little-endian length, so it
-can be computed while streaming without rereading data. Open_File reports
-No_Space through Last_Result when there is no room for the record and header.
+can be computed while streaming without rereading data. Open_File requires
+Can_Open_File: room for the record and the blob header.
 
 The application Database owns file metadata (existence, payload offset and
 length). Supply the generic File_Exists and Set_File_Metadata callbacks
@@ -129,8 +131,14 @@ Contracts a caller has to respect:
   filled for reads): `Expected_Data_Size (Self) in 0 | Action.Size`, and the
   actual for Action must be unconstrained (a variable of type `IO_Action`
   without a discriminant constraint). Only Data is inspected, not Offset.
+* `Change_Parameter_Value` requires `Can_Change_Parameter (Self)`: room for
+  one more record in the log.
 * `Increment_Parameter_Value` requires a bitmask parameter
-  (`Kind in First_Bitmask .. Last_Bitmask`).
+  (`Kind in First_Bitmask .. Last_Bitmask`) and
+  `Can_Increment_Parameter (Self, Kind)`: a free bit in the active bitmask
+  record or room for a new one. A full value record of a bitmask parameter
+  goes through `Change_Parameter_Value` and needs `Can_Change_Parameter`.
+* `Open_File` requires `Can_Open_File (Self)`.
 
 The private state carries a type invariant that keeps every offset aligned
 and inside the chunk. Corrupted data never causes a run-time error: a blob

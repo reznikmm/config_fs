@@ -1039,7 +1039,6 @@ package body Test_Journal is
       package Journal renames Integer_Log.Volumes;
       use type Config_FS.IO_Action;
       use type Config_FS.IO_Action_Kind;
-      use type Config_FS.Operation_Result;
       use type Interfaces.Unsigned_32;
 
       package IO is new File_IO;
@@ -1068,6 +1067,8 @@ package body Test_Journal is
          Drain (Log);
 
          for J in 1 .. Capacity loop
+            Trendy_Test.Assertions.Assert
+              (T, Journal.Can_Change_Parameter (Log));
             Journal.Change_Parameter_Value (Log, PARAM_2, J);
             Journal.Process_IO (Log, Next, DB);
             Trendy_Test.Assertions.Assert
@@ -1079,10 +1080,8 @@ package body Test_Journal is
             Drain (Log);
          end loop;
 
-         Journal.Change_Parameter_Value (Log, PARAM_2, -1);
-         Drain (Log);
          Trendy_Test.Assertions.Assert
-           (T, Journal.Last_Result (Log) = Config_FS.No_Space);
+           (T, not Journal.Can_Change_Parameter (Log));
          Trendy_Test.Assertions.Assert (T, DB (PARAM_2) = Capacity);
       end;
 
@@ -1100,10 +1099,8 @@ package body Test_Journal is
       begin
          Drain (Log);
          Trendy_Test.Assertions.Assert (T, DB (PARAM_2) = Capacity - 1);
-         Journal.Change_Parameter_Value (Log, PARAM_2, -1);
-         Drain (Log);
          Trendy_Test.Assertions.Assert
-           (T, Journal.Last_Result (Log) = Config_FS.No_Space);
+           (T, not Journal.Can_Change_Parameter (Log));
          Trendy_Test.Assertions.Assert (T, DB (PARAM_2) = Capacity - 1);
       end;
 
@@ -1181,7 +1178,6 @@ package body Test_Journal is
          First_File         => PARAM_TO_DELETE,
          Last_File          => PARAM_TO_DELETE);
       use type Config_FS.IO_Action;
-      use type Config_FS.Operation_Result;
       use type Interfaces.Unsigned_32;
       use type Interfaces.Unsigned_16;
       package IO is new File_IO;
@@ -1350,13 +1346,13 @@ package body Test_Journal is
       Journal.Write_File (State, [1, 2, 3]);
       Done;
       for J in 1 .. 20_000 loop
+         exit when not Journal.Can_Change_Parameter (State);
          Journal.Change_Parameter_Value (State, PARAM_2, J);
          Journal.Process_IO (State, Next, DB);
-         exit when Journal.Last_Result (State) = Config_FS.No_Space;
          IO.Do_IO (Next);
          Done;
       end loop;
-      Assert (Journal.Last_Result (State) = Config_FS.No_Space);
+      Assert (not Journal.Can_Change_Parameter (State));
       Assert (Journal.File_Space_Left (State) < 16);
       --  Only the rest of the reserved block (5 bytes) is still available
       Assert (Journal.File_Space_Left (State) = 5);
@@ -1372,9 +1368,7 @@ package body Test_Journal is
       Assert (DB.Published = 4);
       Assert (Get_File_Metadata (DB, PARAM_TO_DELETE) =
         File_Metadata'(True, 69680, 3));
-      Journal.Open_File (State, PARAM_TO_DELETE);
-      Assert (Journal.Last_Result (State) = Config_FS.No_Space);
-      Done;
+      Assert (not Journal.Can_Open_File (State));
       Assert (DB.Published = 4);
       Assert (DB.File = File_Metadata'(True, 69680, 3));
       IO.Close;

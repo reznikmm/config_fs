@@ -13,9 +13,6 @@ is
    --  Types shared by all volume instances: the flash driver executes
    --  IO_Action independently of a particular Config_FS.Volumes instance.
 
-   type Operation_Result is (Success, No_Space);
-   --  Result of an operation requested on a volume
-
    subtype Byte is Interfaces.Unsigned_8;
 
    type Byte_Array is array (Positive range <>) of Byte;

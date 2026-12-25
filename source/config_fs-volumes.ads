@@ -87,9 +87,18 @@ is
    --  Check that all maintenance work has been completed and the journal is
    --  ready to record changes.
 
-   function Last_Result (Self : Volume) return Operation_Result;
-   --  Result of the latest requested operation. Rejected operations emit no
-   --  writes and preserve previously accepted data.
+   function Can_Open_File (Self : Volume) return Boolean;
+   --  Check that the flash has room for a new file record and blob header.
+
+   function Can_Change_Parameter (Self : Volume) return Boolean;
+   --  Check that the log has room for one more parameter value record.
+
+   function Can_Increment_Parameter
+     (Self : Volume;
+      Kind : Parameter_Kind) return Boolean
+     with Pre => Kind in First_Bitmask .. Last_Bitmask;
+   --  Check that the next increment of the parameter fits: either its active
+   --  bitmask record has a free bit or the log has room for a new one.
 
    function Expected_Data_Size (Self : Volume) return Chunk_Offset;
    --  Size of the action data that the next Process_IO call inspects, zero if
@@ -115,13 +124,19 @@ is
    pragma Warnings
      (GNATprove, Off, "unused variable ""Kind""",
       Reason => "In an instance without files Open_File is never called");
+   pragma Warnings
+     (GNATprove, Off, """Self"" is not modified, could be IN",
+      Reason => "In an instance without files Open_File is never called");
 
    procedure Open_File
      (Self : in out Volume;
       Kind : File_Name_Index)
-     with Pre  => Is_Ready (Self) and not File_Is_Open (Self),
+     with Pre  => Is_Ready (Self)
+                    and then not File_Is_Open (Self)
+                    and then Can_Open_File (Self),
           Post => Expected_Data_Size (Self) = 0;
 
+   pragma Warnings (GNATprove, On, """Self"" is not modified, could be IN");
    pragma Warnings (GNATprove, On, "unused variable ""Kind""");
 
    function File_Space_Left (Self : Volume) return Natural
@@ -153,7 +168,8 @@ is
       Kind  : Parameter_Kind;
       Value : Parameter_Value)
         with Pre  => Is_Ready (Self)
-          and then Kind not in First_File .. Last_File,
+          and then Kind not in First_File .. Last_File
+          and then Can_Change_Parameter (Self),
              Post => Expected_Data_Size (Self) = 0;
    --  Notify about a change in the value of a parameter. This call prepares
    --  the data to be written to the log, and the real work is done when
@@ -164,7 +180,8 @@ is
       Kind    : Parameter_Kind;
       Is_Full : out Boolean)
         with Pre  => Is_Ready (Self)
-          and then Kind in First_Bitmask .. Last_Bitmask,
+          and then Kind in First_Bitmask .. Last_Bitmask
+          and then Can_Increment_Parameter (Self, Kind),
              Post => Expected_Data_Size (Self) = 0;
    --  Notify about a change in the value of a parameter by incrementing it.
    --  This is an optimized version of Change_Parameter_Value operation that
@@ -282,7 +299,6 @@ private
 
    type Volume is limited record
       State      : Internal_State := (Kind => Reset);
-      Result     : Operation_Result := Success;
       Next_Blob  : Interfaces.Unsigned_32 := Header_Size;
       File       : Open_File_State;
       Next_Log   : Interfaces.Unsigned_32 := Flash_Size - Record_Size;
@@ -330,8 +346,14 @@ private
               Self.State.Offset mod Record_Size = 0
                 and then Self.State.Offset <= Flash_Size - Record_Size
                 and then not Self.File.Opened,
+            when Write_Value =>
+              Self.Next_Log > Self.Next_Blob,
             when Increment_Value =>
-              Self.State.Name in First_Bitmask .. Last_Bitmask,
+              Self.State.Name in First_Bitmask .. Last_Bitmask
+                and then
+                  ((Self.Bitmask (Self.State.Name).Offset /= 0
+                    and then Self.Bitmask (Self.State.Name).Zeros < Max_Zeros)
+                   or else Self.Next_Log > Self.Next_Blob),
             when File_Record =>
               Self.File.Opened
                 and then Self.File.File_Size = 0
@@ -339,7 +361,7 @@ private
                 and then Self.Next_Blob + 16 <= Self.Next_Log,
             when File_Header .. File_Complete =>
               Self.File.Opened,
-            when Write_Value | Ready => True)
+            when Ready => True)
       and then
         (if Self.File.Opened then
            Self.File.Blob_Start mod Record_Size = 0
@@ -360,8 +382,18 @@ private
    function Is_Ready (Self : Volume) return Boolean is
      (Self.State.Kind = Ready);
 
-   function Last_Result (Self : Volume) return Operation_Result is
-     (Self.Result);
+   function Can_Open_File (Self : Volume) return Boolean is
+     (Self.Next_Blob + 16 <= Self.Next_Log);
+
+   function Can_Change_Parameter (Self : Volume) return Boolean is
+     (Self.Next_Log > Self.Next_Blob);
+
+   function Can_Increment_Parameter
+     (Self : Volume;
+      Kind : Parameter_Kind) return Boolean is
+     ((Self.Bitmask (Kind).Offset /= 0
+       and then Self.Bitmask (Kind).Zeros < Max_Zeros)
+      or else Self.Next_Log > Self.Next_Blob);
 
    function File_Is_Open (Self : Volume) return Boolean is
      (Self.File.Opened);

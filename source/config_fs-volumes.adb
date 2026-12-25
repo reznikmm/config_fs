@@ -156,7 +156,6 @@ is
 
    procedure Close_File (Self : in out Volume) is
    begin
-      Self.Result := Success;
       if Self.File.Buffered = 0 then
          Self.State := (Kind => File_Length_CRC);
       else
@@ -245,11 +244,7 @@ is
    procedure Open_File
      (Self : in out Volume; Kind : File_Name_Index) is
    begin
-      Self.Result := Success;
-
-      if Self.Next_Blob + 16 > Self.Next_Log then
-         Self.Result := No_Space;
-      elsif First_File <= Last_File then
+      if First_File <= Last_File then
          Self.File :=
            (Opened     => True,
             Name       => Kind,
@@ -404,7 +399,6 @@ is
             Self.Next_Log := Flash_Size - Record_Size;
             Self.Changed := 0;
             Self.Bitmask := [others => (Offset => 0, Zeros  => 0)];
-            Self.Result := Success;
             Self.Next_Blob := Header_Size;
             Self.File := (Opened => False);
             Action := (Read, Size => Head_Size, Offset => 0, Data => <>);
@@ -731,16 +725,6 @@ is
             pragma Assert (Is_Consistent (Self));  --  Proof hint
 
          when Write_Value =>
-            if Self.Next_Log <= Self.Next_Blob then
-               Self.Result := No_Space;
-               Self.State := (Kind => Ready);
-               Action := No_Action;
-               pragma Assert (Is_Consistent (Self));  --  Proof hint
-               return;
-            end if;
-
-            Self.Result := Success;
-
             if not Self.Change_Set (Self.State.Name) then
                Self.Change_Set (Self.State.Name) := True;
                Self.Changed := Self.Changed + 1;
@@ -762,23 +746,12 @@ is
             Self.State := (Kind => Ready);
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+            return;  --  Proof hint: the postcondition is checked here
 
          when Increment_Value =>
             declare
                Kind : constant Parameter_Kind := Self.State.Name;
             begin
-               if (Self.Bitmask (Kind).Offset = 0
-                   or else Self.Bitmask (Kind).Zeros = Max_Zeros)
-                 and then Self.Next_Log <= Self.Next_Blob
-               then
-                  Self.Result := No_Space;
-                  Self.State := (Kind => Ready);
-                  Action := No_Action;
-                  pragma Assert (Is_Consistent (Self));  --  Proof hint
-                  return;
-               end if;
-
-               Self.Result := Success;
                Set_Parameter_Value
                  (DB,
                   Kind,
@@ -808,6 +781,7 @@ is
             end;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
+            return;  --  Proof hint: the postcondition is checked here
 
          when File_Record =>
             if First_File <= Last_File then
@@ -983,7 +957,6 @@ is
       --  Largest aligned payload that fits before Next_Log
    begin
       Lemma_File_Space_Left (Self);
-      Self.Result := Success;
 
       Self.File.File_Size := Interfaces.Unsigned_16 (New_Size);
       pragma Assert (Natural (Self.File.File_Size) = New_Size);
