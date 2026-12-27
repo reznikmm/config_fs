@@ -211,7 +211,7 @@ private
 
    type Internal_State_Kind is
      (Reset, Mounting, Read_Name, Check_Blob, Find_End_Of_Log,
-      Read_Log, Read_File_Blob, Write_Name,
+      Read_Log, Read_File_Blob, Abandon_File, Write_Name,
       Write_Value, Increment_Value, File_Record, File_Header, File_Data,
       File_Padding, File_Length_CRC, File_Marker, File_Complete,
       Ready, Error);
@@ -234,7 +234,7 @@ private
             From : Record_Index;
             To   : Record_Index;
 
-         when Read_Log | Read_File_Blob =>
+         when Read_Log | Read_File_Blob | Abandon_File =>
             Offset : Interfaces.Unsigned_32;
             Left   : Interfaces.Unsigned_8;
             --  Changes to read, 255 mean "unknown yet"
@@ -243,6 +243,8 @@ private
                when Read_File_Blob =>
                   File_Name : Parameter_Kind;
                   --  File whose blob header is being read
+                  Blob      : Interfaces.Unsigned_32;
+                  --  Offset of the blob header
                when others =>
                   null;
             end case;
@@ -342,7 +344,7 @@ private
               Self.State.From <= Self.State.To
                 and then Self.State.To < Record_Count
                 and then not Self.File.Opened,
-            when Read_Log | Read_File_Blob =>
+            when Read_Log | Read_File_Blob | Abandon_File =>
               Self.State.Offset mod Record_Size = 0
                 and then Self.State.Offset <= Flash_Size - Record_Size
                 and then not Self.File.Opened,

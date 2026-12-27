@@ -94,12 +94,30 @@ package body Test_Volumes is
    function New_Flash return Flash_Access is
      (new Flash_Memory'[others => 16#FF#]);
 
+   type Power_Supply is record
+      Writes_Left : Natural := Natural'Last;
+      --  Writes completed before the power is lost
+      Torn        : Boolean := False;
+      --  Program the first half of the write cut by the power loss
+      Writes_Done : Natural := 0;
+      --  Number of completed writes
+   end record;
+   --  After the power loss the flash ignores writes, the program continues
+
+   procedure Drain
+     (Op     : in out Trendy_Test.Operation'Class;
+      Log    : in out Volumes.Volume;
+      DB     : in out Database;
+      Flash  : in out Flash_Memory;
+      Power  : in out Power_Supply);
+   --  Execute actions until No_Action, emulating NOR flash programming
+
    procedure Drain
      (Op     : in out Trendy_Test.Operation'Class;
       Log    : in out Volumes.Volume;
       DB     : in out Database;
       Flash  : in out Flash_Memory);
-   --  Execute actions until No_Action, emulating NOR flash programming
+   --  The same with a reliable power supply
 
    procedure Mount
      (Op    : in out Trendy_Test.Operation'Class;
@@ -116,9 +134,12 @@ package body Test_Volumes is
      (Op     : in out Trendy_Test.Operation'Class;
       Log    : in out Volumes.Volume;
       DB     : in out Database;
-      Flash  : in out Flash_Memory)
+      Flash  : in out Flash_Memory;
+      Power  : in out Power_Supply)
    is
       Action : Config_FS.IO_Action;
+      Last   : Natural;
+      --  Number of bytes of a write that reach the flash
    begin
       for Step in 1 .. 100_000 loop
          Volumes.Process_IO (Log, Action, DB);
@@ -128,20 +149,44 @@ package body Test_Volumes is
          Op.Assert (Action.Offset + Interfaces.Unsigned_32 (Action.Size)
                       <= Flash_Size);
 
-         for J in Action.Data'Range loop
-            declare
-               Address : constant Interfaces.Unsigned_32 :=
-                 Action.Offset + Interfaces.Unsigned_32 (J - 1);
-            begin
-               case Action.Kind is
-                  when Config_FS.Read =>
-                     Action.Data (J) := Flash (Address);
-                  when Config_FS.Write =>
+         case Action.Kind is
+            when Config_FS.Read =>
+               for J in Action.Data'Range loop
+                  Action.Data (J) :=
+                    Flash (Action.Offset + Interfaces.Unsigned_32 (J - 1));
+               end loop;
+
+            when Config_FS.Write =>
+               if Power.Writes_Left = 0 then
+                  Last := (if Power.Torn then Action.Size / 2 else 0);
+                  Power.Torn := False;
+               else
+                  Last := Action.Size;
+                  Power.Writes_Left := Power.Writes_Left - 1;
+                  Power.Writes_Done := Power.Writes_Done + 1;
+               end if;
+
+               for J in 1 .. Last loop
+                  declare
+                     Address : constant Interfaces.Unsigned_32 :=
+                       Action.Offset + Interfaces.Unsigned_32 (J - 1);
+                  begin
                      Flash (Address) := Flash (Address) and Action.Data (J);
-               end case;
-            end;
-         end loop;
+                  end;
+               end loop;
+         end case;
       end loop;
+   end Drain;
+
+   procedure Drain
+     (Op     : in out Trendy_Test.Operation'Class;
+      Log    : in out Volumes.Volume;
+      DB     : in out Database;
+      Flash  : in out Flash_Memory)
+   is
+      Power : Power_Supply;
+   begin
+      Drain (Op, Log, DB, Flash, Power);
    end Drain;
 
    -----------
@@ -470,5 +515,200 @@ package body Test_Volumes is
          Op.Assert (DB.Values (Version) = Last);
       end;
    end Test_No_Space;
+
+   ---------------------
+   -- Test_Power_Loss --
+   ---------------------
+
+   procedure Test_Power_Loss
+     (Op : in out Trendy_Test.Operation'Class)
+   is
+      Flash      : constant Flash_Access := New_Flash;
+      First_Blob : constant := 16#1000#;
+      Log_Data   : constant Config_FS.Byte_Array (1 .. 37) :=
+        [for J in 1 .. 37 => Interfaces.Unsigned_8 (J)];
+      Mission    : constant Config_FS.Byte_Array (1 .. 21) :=
+        [for J in 1 .. 21 => Interfaces.Unsigned_8 (100 + J)];
+
+      procedure Write_File
+        (Log  : in out Volumes.Volume;
+         DB   : in out Database;
+         Kind : Volumes.File_Name_Index;
+         Data : Config_FS.Byte_Array;
+         Power : in out Power_Supply);
+      --  Open, write and close a file
+
+      procedure Run_Scenario (Power : in out Power_Supply);
+      --  Format the flash, update parameters and write a file
+
+      function Has_File
+        (DB   : Database;
+         Kind : Parameter_Kind;
+         Data : Config_FS.Byte_Array) return Boolean;
+      --  Check that the file is published with the given content
+
+      --------------
+      -- Has_File --
+      --------------
+
+      function Has_File
+        (DB   : Database;
+         Kind : Parameter_Kind;
+         Data : Config_FS.Byte_Array) return Boolean is
+      begin
+         if DB.Lengths (Kind) /= Data'Length then
+            return False;
+         end if;
+
+         for J in Data'Range loop
+            if Flash (DB.Offsets (Kind) + Interfaces.Unsigned_32 (J - 1))
+              /= Data (J)
+            then
+               return False;
+            end if;
+         end loop;
+
+         return True;
+      end Has_File;
+
+      ------------------
+      -- Run_Scenario --
+      ------------------
+
+      procedure Run_Scenario (Power : in out Power_Supply) is
+         Log     : Volumes.Volume;
+         DB      : Database;
+         Is_Full : Boolean;
+      begin
+         Drain (Op, Log, DB, Flash.all, Power);
+         Op.Assert (Volumes.Is_Ready (Log));
+
+         for Value in Interfaces.Unsigned_32 range 1 .. 3 loop
+            Volumes.Change_Parameter_Value (Log, Version, Value);
+            Drain (Op, Log, DB, Flash.all, Power);
+         end loop;
+
+         for J in 1 .. 3 loop
+            Volumes.Increment_Parameter_Value (Log, Boot_Count, Is_Full);
+            Drain (Op, Log, DB, Flash.all, Power);
+         end loop;
+
+         Write_File (Log, DB, Log_File, Log_Data, Power);
+
+         Volumes.Change_Parameter_Value (Log, Speed, 7);
+         Drain (Op, Log, DB, Flash.all, Power);
+      end Run_Scenario;
+
+      ----------------
+      -- Write_File --
+      ----------------
+
+      procedure Write_File
+        (Log  : in out Volumes.Volume;
+         DB   : in out Database;
+         Kind : Volumes.File_Name_Index;
+         Data : Config_FS.Byte_Array;
+         Power : in out Power_Supply)
+      is
+         From : Positive := Data'First;
+      begin
+         Op.Assert (Volumes.Can_Open_File (Log));
+         Volumes.Open_File (Log, Kind);
+         Drain (Op, Log, DB, Flash.all, Power);
+
+         while From <= Data'Last loop
+            declare
+               To : constant Positive := Positive'Min (From + 15, Data'Last);
+            begin
+               Volumes.Write_File (Log, Data (From .. To));
+               Drain (Op, Log, DB, Flash.all, Power);
+               From := To + 1;
+            end;
+         end loop;
+
+         Volumes.Close_File (Log);
+         Drain (Op, Log, DB, Flash.all, Power);
+      end Write_File;
+
+      Total : Natural;
+   begin
+      Op.Register (Parallelize => False);
+
+      declare
+         Power : Power_Supply;
+      begin
+         Run_Scenario (Power);
+         Total := Power.Writes_Done;
+      end;
+
+      for Writes in 0 .. Total loop
+         for Torn in Boolean loop
+            Flash.all := [others => 16#FF#];
+
+            declare
+               Power : Power_Supply := (Writes, Torn, 0);
+            begin
+               Run_Scenario (Power);
+            end;
+
+            declare
+               Log        : Volumes.Volume;
+               DB         : Database;
+               Log_Offset : Interfaces.Unsigned_32;
+            begin
+               Drain (Op, Log, DB, Flash.all);
+
+               if not Volumes.Is_Ready (Log) then
+                  --  Recovery of an open blob is not implemented yet
+                  Op.Assert (Flash (First_Blob + 7) = 16#7F#);
+               else
+                  --  Each value is either old or new, and a later update
+                  --  survives only together with earlier ones.
+                  Op.Assert (DB.Values (Version) <= 3);
+                  Op.Assert (DB.Values (Boot_Count) <= 3);
+                  Op.Assert (DB.Values (Speed) in 0 | 7);
+                  Op.Assert
+                    (DB.Offsets (Log_File) = 0
+                     or else Has_File (DB, Log_File, Log_Data));
+
+                  if DB.Values (Boot_Count) > 0 then
+                     Op.Assert (DB.Values (Version) = 3);
+                  end if;
+
+                  if DB.Offsets (Log_File) /= 0 then
+                     Op.Assert (DB.Values (Boot_Count) = 3);
+                  end if;
+
+                  if DB.Values (Speed) = 7 then
+                     Op.Assert (DB.Offsets (Log_File) /= 0);
+                  end if;
+
+                  --  The volume keeps working after the recovery
+                  Log_Offset := DB.Offsets (Log_File);
+
+                  declare
+                     Power : Power_Supply;
+                  begin
+                     Write_File (Log, DB, Mission_File, Mission, Power);
+                  end;
+
+                  Op.Assert (Volumes.Can_Change_Parameter (Log));
+                  Volumes.Change_Parameter_Value (Log, Version, 4);
+                  Drain (Op, Log, DB, Flash.all);
+
+                  declare
+                     Log : Volumes.Volume;
+                     DB  : Database;
+                  begin
+                     Mount (Op, Log, DB, Flash.all);
+                     Op.Assert (DB.Values (Version) = 4);
+                     Op.Assert (DB.Offsets (Log_File) = Log_Offset);
+                     Op.Assert (Has_File (DB, Mission_File, Mission));
+                  end;
+               end if;
+            end;
+         end loop;
+      end loop;
+   end Test_Power_Loss;
 
 end Test_Volumes;

@@ -213,6 +213,12 @@ is
    begin
       Result := Parameter_Kind'First;
 
+      if Index = 16#FF# then
+         --  Erased index: no name was assigned
+         Found := False;
+         return;
+      end if;
+
       for J in Parameter_Kind loop
          if Self.Index (J) = Index then
             Result := J;
@@ -593,27 +599,27 @@ is
                      if Found
                        and then Kind in File_Name_Index
                        and then not Self.Change_Set (Kind)
+                       and then (Action.Data (2) and 1) = 1
                      then
+                        --  Not abandoned: bit 0 of Flags is active-low
                         if Self.State.Left = 255 then
                            Self.State.Left := Action.Data (5);
                         end if;
 
-                        Self.Change_Set (Kind) := True;
-                        Self.Changed := Self.Changed + 1;
-
-                        --  Read the blob header to get the file length
+                        --  Read the blob header to check the file
                         Self.State :=
                           (Kind      => Read_File_Blob,
                            Offset    => Self.State.Offset,
                            Left      => Self.State.Left,
-                           File_Name => Kind);
+                           File_Name => Kind,
+                           Blob      => Interfaces.Unsigned_32
+                             (To_Unsigned_16
+                                (Action.Data (3), Action.Data (4))) * 8);
 
                         Action :=
                           (Read,
                            Size   => 8,
-                           Offset => Interfaces.Unsigned_32
-                             (To_Unsigned_16
-                                (Action.Data (3), Action.Data (4))) * 8,
+                           Offset => Self.State.Blob,
                            Data   => <>);
                      else
                         Continue_Or_Finish;
@@ -692,21 +698,54 @@ is
 
          when Read_File_Blob =>
             declare
-               Kind : constant Parameter_Kind := Self.State.File_Name;
+               Kind   : constant Parameter_Kind := Self.State.File_Name;
+               Blob   : constant Interfaces.Unsigned_32 := Self.State.Blob;
+               Length : constant Interfaces.Unsigned_16 :=
+                 To_Unsigned_16 (Action.Data (1), Action.Data (2));
             begin
-               Set_File_Metadata
-                 (DB,
-                  Kind,
-                  Action.Offset + 8,
-                  To_Unsigned_16 (Action.Data (1), Action.Data (2)));
+               if Action.Data (8) = 16#3F#
+                 and then Length <= Max_File_Size
+                 and then Blob >= Header_Size
+                 and then Blob <= Self.Next_Blob
+                 and then Align_8 (Length) + 8 <= Self.Next_Blob - Blob
+               then
+                  --  A closed blob inside the blob area: publish the file
+                  Self.Change_Set (Kind) := True;
+                  Self.Changed := Self.Changed + 1;
 
-               Self.State :=
-                 (Kind   => Read_Log,
-                  Offset => Self.State.Offset,
-                  Left   => Self.State.Left);
+                  Set_File_Metadata (DB, Kind, Blob + 8, Length);
 
-               Continue_Or_Finish;
+                  Self.State :=
+                    (Kind   => Read_Log,
+                     Offset => Self.State.Offset,
+                     Left   => Self.State.Left);
+
+                  Continue_Or_Finish;
+               else
+                  --  The power was lost before Close_File finished. Mark the
+                  --  file record abandoned (clear bit 0 of Flags), so it never
+                  --  refers to a blob written later at the same offset. Erased
+                  --  bytes of the write leave the record unchanged.
+                  Action :=
+                    (Write, 4, Self.State.Offset, [255, 16#FE#, 255, 255]);
+
+                  Self.State :=
+                    (Kind   => Abandon_File,
+                     Offset => Self.State.Offset,
+                     Left   => Self.State.Left);
+               end if;
             end;
+
+            pragma Assert (Is_Consistent (Self));  --  Proof hint
+
+         when Abandon_File =>
+            --  The file record is abandoned, look for an older version
+            Self.State :=
+              (Kind   => Read_Log,
+               Offset => Self.State.Offset,
+               Left   => Self.State.Left);
+
+            Continue_Log_Read;
 
             pragma Assert (Is_Consistent (Self));  --  Proof hint
 

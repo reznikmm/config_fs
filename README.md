@@ -4,25 +4,190 @@ Config_FS
 [![Build with Alire](https://github.com/reznikmm/config_fs/actions/workflows/alire.yml/badge.svg)](https://github.com/reznikmm/config_fs/actions/workflows/alire.yml)
 [![REUSE status](https://api.reuse.software/badge/github.com/reznikmm/config_fs)](https://api.reuse.software/info/github.com/reznikmm/config_fs)
 
-An Ada/SPARK library to store configuration parameters and small files on
-flash for devices with very limited resources. The library does no I/O by
-itself: it returns read/write actions that the caller executes, so it fits
-any flash driver and runs without heap, tasks or exceptions.
+An Ada/SPARK library that keeps configuration parameters, counters and small
+files in NOR flash on microcontrollers with a few kilobytes of RAM.
 
-The generic package `Config_FS.Volumes` keeps one volume (a flash chunk with
-a journal of parameters and files) in its `Volume` type. The root package
-`Config_FS` holds the types shared by all instances: `IO_Action` and
-`Byte_Array`, so a single flash driver serves every volume.
-Both are written in SPARK and proven free of run-time errors (SPARK Silver
-level).
+* **No I/O of its own.** The library returns read and write actions; your
+  flash driver executes them. Any NOR flash works: an SPI chip, the MCU's
+  internal flash, or an array in RAM for tests.
+* **Journal, not rewrite.** A parameter update appends one eight-byte record,
+  so a sector is erased only when the whole volume is full.
+* **Cheap counters.** Boot or error counters spend one bit per increment:
+  56 increments per eight-byte record.
+* **Small files.** Missions, calibration tables or logs up to 64 KiB are
+  streamed into the same volume between parameter updates.
+* **Proven.** Written in SPARK and proven free of run-time errors (SPARK
+  Silver): no heap, no tasks, no exceptions.
 
-## Store parameters in flash
+## Use cases
 
-`Config_FS.Volumes` stores parameters and files in one 128 KiB chunk.
-Streaming file writes, metadata lookup and remount of a healthy chunk are
-implemented. Recovery (open or recovered blobs, corrupt records, abandoned
-file records) and compaction are pending: such a chunk is refused with
-the `Error` state.
+**MAVLink parameters.** The volume stores up to 255 names of 16 characters
+and 32-bit values, the same shape as the MAVLink `param_id` and `param_value`
+fields. A `PARAM_SET` becomes one `Change_Parameter_Value` call, and the
+names in flash let a new firmware version with a different parameter list
+recover the values it still knows.
+
+**Counters.** Boot count, error count, flight count: frequently incremented
+values that would otherwise wear the flash.
+
+**Configuration files.** A mission or a calibration table written once in a
+while and read directly from flash by the application.
+
+## Supported flash
+
+A volume occupies one 128 KiB chunk. The library only needs the usual NOR
+rules: an erased byte reads 0xFF, and programming can only clear bits. A
+write is 4, 8 or 16 bytes long and aligned to its own length, so it never
+crosses a flash page.
+
+* **SPI NOR, for example Winbond W25Q16.** The 2 MiB chip holds up to 16
+  volumes. Erase a chunk with 64 KiB block erase commands; each write fits
+  one Page Program command.
+* **Internal flash of STM32F4xx with two independent banks** (for example
+  STM32F42x/F43x with 2 MiB). Put the volume in the second bank: the program
+  keeps running from the first bank while the second one is programmed or
+  erased, and a 128 KiB sector of that bank holds exactly one volume.
+
+## Quick start
+
+Add the crate to your project:
+
+```sh
+alr with config_fs
+```
+
+Instantiate `Config_FS.Volumes` with your parameter list, your database (the
+place where the application keeps current values in RAM) and a 16-bit CRC:
+
+```ada
+type Parameter_Kind is
+  (Version, Speed, Boot_Count, Error_Count, Mission_File);
+--  The first kind must not be a counter (bitmask)
+
+package Settings is new Config_FS.Volumes
+  (CRC_Context        => CRC16_Context,  --  with Reset, Update and Value
+   Parameter_Value    => Interfaces.Unsigned_32,  --  any 32-bit type
+   "+"                => Interfaces."+",
+   To_Parameter_Value => To_Unsigned_32,
+   Parameter_Kind     => Parameter_Kind,
+   Database           => Database,
+   First_Bitmask      => Boot_Count,  --  counters
+   Last_Bitmask       => Error_Count,
+   First_File         => Mission_File,  --  files
+   Last_File          => Mission_File);
+```
+
+The remaining formals (`To_Parameter_Kind`, `To_Parameter_Name`,
+`Get_Parameter_Value`, `Set_Parameter_Value`, `Set_File_Metadata`,
+`File_Exists`) are found by name at the place of instantiation. See
+`testsuite/src/test_volumes.adb` for a complete instance with a flash
+emulator.
+
+Every operation is executed by the same loop: call `Process_IO` and perform
+the returned action until it returns `No_Action`. Offsets are relative to the
+start of the chunk.
+
+```ada
+Volume  : Settings.Volume;
+DB      : Database;
+Is_Full : Boolean;
+
+procedure Execute is
+   Action : Config_FS.IO_Action;  --  must be unconstrained
+begin
+   loop
+      Settings.Process_IO (Volume, Action, DB);
+      exit when Action.Size = 0;  --  No_Action
+
+      case Action.Kind is
+         when Config_FS.Read =>
+            Flash_Read (Chunk_Start + Action.Offset, Action.Data);
+         when Config_FS.Write =>
+            Flash_Program (Chunk_Start + Action.Offset, Action.Data);
+      end case;
+   end loop;
+end Execute;
+```
+
+Mount the volume at startup. An erased chunk is formatted; otherwise every
+stored value is passed to `Set_Parameter_Value`:
+
+```ada
+Execute;
+
+if not Settings.Is_Ready (Volume) then
+   --  The chunk is not a valid volume: erase it and mount again
+end if;
+```
+
+Update a parameter, increment a counter, write a file:
+
+```ada
+if Settings.Can_Change_Parameter (Volume) then
+   Settings.Change_Parameter_Value (Volume, Speed, 42);
+   Execute;
+end if;
+
+if Settings.Can_Increment_Parameter (Volume, Boot_Count) then
+   Settings.Increment_Parameter_Value (Volume, Boot_Count, Is_Full);
+   Execute;
+end if;
+
+if Settings.Can_Open_File (Volume) then
+   Settings.Open_File (Volume, Mission_File);
+   Execute;
+
+   declare
+      From : Positive := Mission'First;
+      To   : Positive;
+   begin
+      while From <= Mission'Last loop
+         To := Positive'Min (From + 15, Mission'Last);  --  16 bytes at most
+         exit when To - From + 1 > Settings.File_Space_Left (Volume);
+         Settings.Write_File (Volume, Mission (From .. To));
+         Execute;
+         From := To + 1;
+      end loop;
+   end;
+
+   Settings.Close_File (Volume);
+   Execute;  --  now Set_File_Metadata publishes the new file
+end if;
+```
+
+When a `Can_...` function returns False the volume is full. The library does
+not erase anything: erase the chunk, mount it again and write the current
+values from your database.
+
+## API
+
+| Operation | Purpose | Requires |
+|-----------|---------|----------|
+| `Process_IO` | Returns the next flash action; call until `No_Action` | the action from the previous call |
+| `Is_Ready` | Mount finished, the volume accepts updates | |
+| `Change_Parameter_Value` | Write a new value | `Can_Change_Parameter` |
+| `Increment_Parameter_Value` | Add one to a counter (bitmask parameter) | `Can_Increment_Parameter` |
+| `Open_File` | Start a new version of a file | `Can_Open_File`, no open file |
+| `Write_File` | Append up to 16 bytes | `File_Space_Left` |
+| `Close_File` | Finish the file and publish its metadata | an open file |
+
+Every operation requires `Is_Ready`. `Process_IO` passes a new parameter
+value to `Set_Parameter_Value` together with the write action that stores it.
+File metadata is published with `Set_File_Metadata` only after the final
+write of `Close_File` has been executed, so the database never points to an
+incomplete file. Files are read directly from flash at the published offset.
+
+## Status
+
+Parameters, counters, streaming file writes and remount are implemented.
+A power loss during a parameter update or an increment loses at most that
+update. A power loss after `Open_File` but before its blob header is written
+leaves an abandoned file record: mount marks it and keeps the previous version
+of the file. A power loss while the blob is open (between its header and the
+closed marker) is not recovered yet: such a chunk is refused (`Is_Ready`
+stays False). Compaction is pending.
+
+## How it works
 
 Layout: `[Header + Names][Blobs ->][Free space][<- Records]`. All integers are
 little-endian, records and blobs are eight-byte aligned.
@@ -88,13 +253,9 @@ a bitmask at index zero would look like a tombstone.
 The CRC algorithm is supplied through the generic formals CRC_Context, Reset,
 Update and Value. CRC8 is the low byte of the 16-bit Value result.
 
-Execute actions returned by Process_IO until No_Action. An update is accepted
-only when it fits: check Can_Change_Parameter, Can_Increment_Parameter or
-Can_Open_File first (they are preconditions of the corresponding operations).
-When they return False, the volume is full and the caller decides what to do.
 The old on-flash format is not supported.
 
-## Writing files (prototype)
+### Files
 
 Select file names with the generic First_File and Last_File bounds, disjoint
 from the bitmask range. Open_File reserves an eight-byte record and writes an

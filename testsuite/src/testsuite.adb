@@ -13,6 +13,7 @@ procedure Testsuite is
       Test_Volumes.Test_Remount_Bitmask'Access,
       Test_Volumes.Test_Remount_File'Access,
       Test_Volumes.Test_No_Space'Access,
+      Test_Volumes.Test_Power_Loss'Access,
       Test_Journal.Journal_Bounds'Access,
       Test_Journal.File_Writes'Access,
       Test_Journal.Single_Update'Access,

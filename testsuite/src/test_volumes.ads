@@ -21,4 +21,8 @@ package Test_Volumes is
    procedure Test_No_Space
      (Op : in out Trendy_Test.Operation'Class);
 
+   procedure Test_Power_Loss
+     (Op : in out Trendy_Test.Operation'Class);
+   --  Cut the power after every write of a scenario, remount and check
+
 end Test_Volumes;
